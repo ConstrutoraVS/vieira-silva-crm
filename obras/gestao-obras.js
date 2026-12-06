@@ -254,7 +254,7 @@ async function assinarGeral() {
       const fs = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(o => o.nome);
       // Obras do obras.json ainda não cadastradas no banco continuam aparecendo (só o mapa).
       const leg = S.obrasJson.filter(j => !fs.some(o => o.id === j.id)).map(j => ({ ...j, legado: true, situacao: mapSituacaoLegado(j.status) }));
-      S.obras = [...fs.map(o => { const j = S.obrasJson.find(x => x.id === o.id); return { ...o, blocos: o.blocos || (j && j.blocos) || [] }; }), ...leg]
+      S.obras = [...fs.map(o => { const j = S.obrasJson.find(x => x.id === o.id); return { ...o, blocos: mesclarBlocos(o.blocos, j && j.blocos) }; }), ...leg]
         .sort((a, b) => (a.demo ? 1 : 0) - (b.demo ? 1 : 0) || String(a.nome).localeCompare(String(b.nome), "pt-BR"));
       // obra aberta antes de aparecer na lista (recém-criada ou recém-cadastrada): assina agora
       const oa = obraAtual();
@@ -552,7 +552,16 @@ function optsUsuarios(sel, { vazio = "— sem responsável —", lista = S.usuar
   return `<option value="">${vazio}</option>` + lista.map(u => `<option value="${esc(u.id)}" ${u.id === sel ? "selected" : ""}>${esc(u.nome || u.email)}</option>`).join("");
 }
 // Versão dos mapas: muda a cada publicação de página de mapa → o navegador não usa a antiga do cache.
-const VERSAO_MAPAS = "2026-12-06";
+const VERSAO_MAPAS = "2026-12-06b";
+
+// Blocos salvos no Firestore + páginas de mapa publicadas depois no obras.json (pelo id do bloco)
+function mesclarBlocos(fb, jb) {
+  if (!fb || !fb.length) return jb || [];
+  if (!jb || !jb.length) return fb;
+  const out = fb.map(b => { if (b.pagina) return b; const x = jb.find(y => y.id === b.id); return x && x.pagina ? { ...b, pagina: x.pagina } : b; });
+  jb.forEach(x => { if (x.pagina && !out.some(b => b.id === x.id)) out.push(x); });
+  return out;
+}
 let _blocosForm = [];
 const slugBloco = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "bloco";
 function formObraHtml(o = {}) {
