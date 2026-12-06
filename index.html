@@ -165,15 +165,29 @@
   // Cadastro das obras em obras/obras.json; o mapa de cada bloco é uma página própria
   // (obras/<obra>/<bloco>.html) carregada num iframe. Andamento em Firestore: obras/<obra>/el/<id>.
   let OBRAS = null;
+  const VERSAO_MAPAS = '2026-12-06';   // muda a cada publicação dos mapas → força o navegador a buscar a versão nova
   const escObra = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-  async function carregarObras(){
-    if (OBRAS) return OBRAS;
+  // Obras com mapa publicado ficam em obras/obras.json; obras novas (cadastradas pelo botão
+  // "+ Nova obra") ficam no Firestore em obras/<id> até o mapa ser montado.
+  async function carregarObras(force){
+    if (OBRAS && !force) return OBRAS;
     const r = await fetch('obras/obras.json', { cache: 'no-cache' });
     if (!r.ok) throw new Error('obras.json ' + r.status);
-    OBRAS = await r.json();
+    const lista = await r.json();
+    try {
+      const snap = await getDocs(collection(db, 'obras'));
+      snap.forEach(d => {
+        const o = d.data(); const fixa = lista.find(x => x.id === d.id);
+        if (fixa) { Object.assign(fixa, { dadosBanco: o }); return; }
+        lista.push({ id: d.id, nome: o.nome, endereco: o.endereco || '', projeto: o.projeto || '', status: o.status || 'A iniciar',
+          blocos: (o.blocos || []).map(b => ({ id: b.id, nome: b.nome, pagina: null })), cronograma: null, dadosBanco: o });
+      });
+    } catch(e) { console.error('obras (banco)', e); }
+    OBRAS = lista;
     return OBRAS;
   }
+  const podeCriarObra = () => currentUserRole === 'admin';
 
   window.rotearObras = async (partes) => {
     const [obraId, aba, blocoId] = partes;
@@ -189,11 +203,12 @@
 
   function renderListaObras(){
     const el = document.getElementById('obras-lista');
-    el.innerHTML = `<div class="obras-intro"><h2>Obras</h2><p>Escolha a obra para ver o mapa de andamento e o cronograma.</p></div>
+    el.innerHTML = `<div class="obras-intro"><div><h2>Obras</h2><p>Escolha a obra para ver o mapa de andamento e o cronograma.</p></div>
+      ${podeCriarObra() ? '<button class="btn-nova-obra" onclick="abrirNovaObra()">+ Nova obra</button>' : ''}</div>
       <div class="obras-grid">${OBRAS.map(o => {
         const comMapa = o.blocos.filter(b => b.pagina).map(b => b.nome);
         return `<a class="obra-card" href="#acompanhamento/${encodeURIComponent(o.id)}">
-          <div class="obra-card-top"><span class="obra-status">${escObra(o.status||'')}</span></div>
+          <div class="obra-card-top">${comMapa.length ? '' : '<span class="obra-status aguard">Aguardando mapa</span>'}<span class="obra-status">${escObra(o.status||'')}</span></div>
           <div class="obra-nome">${escObra(o.nome)}</div>
           <div class="obra-end">${escObra(o.endereco||'')}</div>
           <dl class="obra-meta">
@@ -223,18 +238,88 @@
       </div>`;
       return;
     }
-    if (!bloco) { corpo.innerHTML = '<div class="obra-vazio"><h3>Nenhum bloco com mapa ainda</h3></div>'; return; }
+    if (!bloco) { corpo.innerHTML = painelAguardandoMapa(obra); return; }
     // a troca de pavimento fica nas abas do próprio mapa (links para #acompanhamento/<obra>/mapa/<bloco>)
     const chips = '';
     // mantém o iframe se já estiver no mesmo bloco (evita recarregar o mapa)
     const atual = document.getElementById('obra-frame');
-    if (atual && atual.dataset.src === bloco.pagina && !corpo.querySelector('.obra-vazio')) {
+    const src = bloco.pagina + '?v=' + VERSAO_MAPAS;
+    if (atual && atual.dataset.src === src && !corpo.querySelector('.obra-vazio')) {
       const c = corpo.querySelector('.obra-blocos'); if (c) c.outerHTML = chips;
     } else {
-      corpo.innerHTML = `<div id="obra-migracao"></div>${chips}<iframe id="obra-frame" class="obra-frame" data-src="${bloco.pagina}" src="${bloco.pagina}" title="Mapa de andamento — ${escObra(obra.nome)} ${escObra(bloco.nome)}"></iframe>`;
+      corpo.innerHTML = `<div id="obra-migracao"></div>${chips}<iframe id="obra-frame" class="obra-frame" data-src="${src}" src="${src}" title="Mapa de andamento — ${escObra(obra.nome)} ${escObra(bloco.nome)}"></iframe>`;
     }
     verificarMigracao(obra);
   }
+
+  function painelAguardandoMapa(obra){
+    const d = obra.dadosBanco || {};
+    const linha = (t, v) => v ? `<dt>${t}</dt><dd>${escObra(v)}</dd>` : '';
+    return `<div class="obra-vazio obra-aguard">
+      <div class="obra-vazio-ic">🗺️</div>
+      <h3>Mapa de andamento em preparação</h3>
+      <p>Os projetos desta obra ficam na pasta do OneDrive abaixo. Para montar o mapa, peça ao Claude:<br>
+      <b>“monta o mapa da obra ${escObra(obra.nome)}”</b>. Ele lê as pranchas, faz um bloco piloto para você conferir e depois os demais.</p>
+      <dl class="obra-meta obra-meta-lg">
+        ${linha('Pasta dos projetos', d.pasta)}
+        ${linha('Blocos', (obra.blocos||[]).map(b=>b.nome).join(', '))}
+        ${linha('Projeto', [d.projeto, d.revisao].filter(Boolean).join(' · '))}
+        ${linha('Cliente', d.cliente)}
+        ${linha('Escopo V&S', d.escopo)}
+        ${linha('Fora do escopo', d.foraEscopo)}
+        ${linha('Atualizam', d.quemAtualiza)}
+        ${linha('Só visualizam', d.quemVisualiza)}
+        ${linha('Observações', d.obs)}
+      </dl>
+    </div>`;
+  }
+
+  // ---- NOVA OBRA ----
+  const slugObra = t => String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40);
+  window.abrirNovaObra = () => {
+    if (!podeCriarObra()) return;
+    ['no-nome','no-endereco','no-cliente','no-projeto','no-revisao','no-escopo','no-fora','no-atualiza','no-visualiza','no-obs'].forEach(i => document.getElementById(i).value = '');
+    document.getElementById('no-status').value = 'A iniciar';
+    document.getElementById('no-blocos').value = 'Térreo, 1º andar';
+    document.getElementById('no-pasta').value = 'CRM PROJETOS/';
+    document.getElementById('modal-nova-obra').classList.add('open');
+    setTimeout(() => document.getElementById('no-nome').focus(), 50);
+  };
+  document.addEventListener('input', e => {
+    if (e.target && e.target.id === 'no-nome') {
+      const p = document.getElementById('no-pasta');
+      if (/^CRM PROJETOS\/[^/]*$/.test(p.value)) p.value = 'CRM PROJETOS/' + e.target.value.trim();
+    }
+  });
+  window.salvarNovaObra = async () => {
+    const v = i => document.getElementById(i).value.trim();
+    const nome = v('no-nome');
+    if (!nome) { showToast('Informe o nome da obra'); return; }
+    await carregarObras(true);
+    let id = slugObra(nome) || 'obra'; let n = 2;
+    while (OBRAS.some(o => o.id === id)) id = slugObra(nome) + '-' + (n++);
+    const nomesBlocos = v('no-blocos').split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+    const usados = {};
+    const blocos = (nomesBlocos.length ? nomesBlocos : ['Obra']).map(b => {
+      let bid = slugObra(b) || 'bloco'; if (usados[bid]) bid += '-' + (++usados[bid]); else usados[bid] = 1;
+      return { id: bid, nome: b };
+    });
+    const dados = { nome, endereco: v('no-endereco'), cliente: v('no-cliente'), projeto: v('no-projeto'), revisao: v('no-revisao'),
+      status: v('no-status'), blocos, escopo: v('no-escopo'), foraEscopo: v('no-fora'), quemAtualiza: v('no-atualiza'),
+      quemVisualiza: v('no-visualiza'), pasta: v('no-pasta'), obs: v('no-obs'), mapa: 'aguardando',
+      criadoPor: auth.currentUser.uid, criadoEm: serverTimestamp() };
+    const btn = document.getElementById('btn-salvar-obra'); btn.disabled = true; btn.textContent = 'Salvando…';
+    try {
+      await setDoc(doc(db, 'obras', id), dados);
+      closeModal('modal-nova-obra');
+      await carregarObras(true);
+      showToast('Obra cadastrada');
+      location.hash = 'acompanhamento/' + encodeURIComponent(id);
+    } catch(e) {
+      console.error(e);
+      showToast(e && e.code === 'permission-denied' ? 'Sem permissão no banco — confira as regras do Firestore' : 'Não foi possível salvar a obra');
+    } finally { btn.disabled = false; btn.textContent = 'Cadastrar obra'; }
+  };
 
   // Importação única do andamento que estava na página antiga (só admin).
   async function verificarMigracao(obra){
@@ -1679,6 +1764,20 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 /* ACOMPANHAMENTO DE OBRAS */
 #obras-app{display:none;max-width:1440px;margin:0 auto;padding:1.25rem}
 #obras-app a.tab{text-decoration:none;display:inline-block}
+.obras-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.btn-nova-obra{background:var(--vs-blue);color:#fff;border:0;border-radius:10px;padding:10px 16px;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit}
+.btn-nova-obra:hover{background:var(--vs-blue-light)}
+.obra-card-top{gap:6px}
+.obra-status.aguard{background:#E6F0FB;color:#0E4F99}
+.obra-aguard{text-align:left;max-width:760px;margin:0 auto}
+.obra-aguard .obra-vazio-ic,.obra-aguard h3{text-align:center}
+.obra-aguard p{text-align:center}
+.obra-meta-lg{margin-top:18px;grid-template-columns:150px 1fr;text-align:left}
+.no-sec{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--vs-blue);margin-top:6px;padding-top:8px;border-top:1px solid #f0efea}
+.no-sec:first-child{border-top:0;padding-top:0;margin-top:0}
+.no-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.no-hint{font-size:11.5px;color:#777;margin-top:5px;line-height:1.45}
+@media(max-width:600px){.no-2{grid-template-columns:1fr}}
 .obras-intro h2{font-size:20px;font-weight:800;color:var(--vs-dark)}
 .obras-intro p{font-size:13px;color:#777;margin:4px 0 16px}
 .obras-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
@@ -2182,6 +2281,36 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
     </div>
     <div class="tabs" id="obra-tabs"></div>
     <div id="obra-corpo"></div>
+  </div>
+</div>
+
+<!-- NOVA OBRA -->
+<div class="modal-bg" id="modal-nova-obra">
+  <div class="modal modal-lg">
+    <div class="mh"><div class="mt">Nova obra</div><button class="mc" onclick="closeModal('modal-nova-obra')">×</button></div>
+    <div class="fg">
+      <div class="no-sec">Dados da obra</div>
+      <div><label class="fl">Nome da obra *</label><input id="no-nome" type="text" placeholder="Ex.: Clínica Ita Vilela"></div>
+      <div><label class="fl">Endereço</label><input id="no-endereco" type="text" placeholder="Rua, número · bairro · cidade"></div>
+      <div class="no-2"><div><label class="fl">Cliente</label><input id="no-cliente" type="text"></div>
+        <div><label class="fl">Status</label><select id="no-status"><option>A iniciar</option><option>Em andamento</option><option>Paralisada</option><option>Concluída</option></select></div></div>
+      <div class="no-2"><div><label class="fl">Projeto de arquitetura (escritório)</label><input id="no-projeto" type="text" placeholder="Ex.: Meso Arquitetura"></div>
+        <div><label class="fl">Revisão mais recente</label><input id="no-revisao" type="text" placeholder="Ex.: R02 · jul/2023"></div></div>
+
+      <div class="no-sec">Blocos e escopo</div>
+      <div><label class="fl">Blocos / pavimentos (separe por vírgula)</label><input id="no-blocos" type="text" placeholder="Térreo, 1º andar, 2º andar, Fachada"></div>
+      <div><label class="fl">Escopo da Vieira &amp; Silva</label><textarea id="no-escopo" placeholder="Ex.: demolição e construção, forro, revestimentos e pintura, hidrossanitária, fachada"></textarea></div>
+      <div><label class="fl">Fora do escopo</label><textarea id="no-fora" placeholder="Ex.: elétrica, ar-condicionado, esquadrias, marcenaria, marmoraria"></textarea></div>
+      <div class="no-2"><div><label class="fl">Quem atualiza</label><input id="no-atualiza" type="text" placeholder="Ex.: Gustavo e encarregado"></div>
+        <div><label class="fl">Quem só visualiza</label><input id="no-visualiza" type="text" placeholder="Ex.: diretoria"></div></div>
+
+      <div class="no-sec">Projetos</div>
+      <div><label class="fl">Pasta dos projetos no OneDrive</label><input id="no-pasta" type="text">
+        <div class="no-hint">Coloque os PDFs das pranchas (planta técnica, reforma, forro, hidráulica, revestimentos, detalhes) em
+        <b>OneDrive › CRM - Vieira e Silva › CRM PROJETOS › nome da obra</b>. Se tiver revisão (R01, R02…), deixe junto.</div></div>
+      <div><label class="fl">Observações</label><textarea id="no-obs" placeholder="Algo que o Claude deve saber ao montar o mapa"></textarea></div>
+    </div>
+    <div class="mf"><button class="btn-cancel" onclick="closeModal('modal-nova-obra')">Cancelar</button><button class="btn-save" id="btn-salvar-obra" onclick="salvarNovaObra()">Cadastrar obra</button></div>
   </div>
 </div>
 
