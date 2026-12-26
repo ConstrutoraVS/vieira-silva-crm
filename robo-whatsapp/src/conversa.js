@@ -15,6 +15,8 @@ export const MODELOS = {
   chamado: "rdo_chamado", lembrete: "rdo_lembrete", pronto: "rdo_pronto", pendentes: "rdo_pendentes", resumo: "resumo_pronto"
 };
 
+/** Para onde enviar: o número exatamente como o WhatsApp mandou (alguns celulares antigos vêm sem o 9). */
+const dest = c => c.waId || c.id;
 const ehGestor = c => c && ["gestor", "ambos"].includes(c.papel);
 const ehEncarregado = c => c && ["encarregado", "ambos"].includes(c.papel);
 export const janelaAberta = (c, agora) => !!c?.ultimaEntradaEm && agora - new Date(c.ultimaEntradaEm) < JANELA_MS;
@@ -37,10 +39,10 @@ async function audioDaPergunta(deps, texto) {
 async function dizer(deps, contato, texto) {
   const fmt = contato.formato || "audio";
   if (fmt !== "texto") {
-    try { await deps.wa.audio(contato.id, await audioDaPergunta(deps, texto)); }
-    catch (e) { deps.log?.("falha no áudio, mandando texto", e.message); await deps.wa.texto(contato.id, texto); return; }
+    try { await deps.wa.audio(dest(contato), await audioDaPergunta(deps, texto)); }
+    catch (e) { deps.log?.("falha no áudio, mandando texto", e.message); await deps.wa.texto(dest(contato), texto); return; }
   }
-  if (fmt !== "audio") await deps.wa.texto(contato.id, texto);
+  if (fmt !== "audio") await deps.wa.texto(dest(contato), texto);
 }
 
 async function gestores(deps, obraId) {
@@ -108,14 +110,14 @@ const textoEscolha = (obras, nome) => `${nome ? nome + ", isso" : "Isso"} é de 
 async function mensagemEncarregado(msg, contato, deps) {
   const agora = deps.agora(), hoje = dataLocal(agora);
   const obras = await obrasDoEncarregado(contato, deps);
-  if (!obras.length) { await deps.wa.texto(contato.id, "Seu número não está ligado a nenhuma obra em andamento. Fale com o Gustavo."); return; }
+  if (!obras.length) { await deps.wa.texto(dest(contato), "Seu número não está ligado a nenhuma obra em andamento. Fale com o Gustavo."); return; }
 
   let obraId = obras.length === 1 ? obras[0].id : (contato.obraAtiva?.data === hoje ? contato.obraAtiva.obraId : null);
   const [, acao, obraPayload] = (msg.payload || "").split(":");
   if (acao === "comecar" && obras.some(o => o.id === obraPayload)) obraId = obraPayload;
   if (/^\s*trocar( de)? obra\b/.test(semAcento(msg.texto)) && obras.length > 1) {
     await deps.db.atualizarContato(contato.id, { obraAtiva: null, escolhendoObra: { data: hoje, pendentes: [] } });
-    await deps.wa.texto(contato.id, textoEscolha(obras)); return;
+    await deps.wa.texto(dest(contato), textoEscolha(obras)); return;
   }
 
   // Várias obras e ainda não sabe de qual é: guarda a mensagem e pergunta.
@@ -128,13 +130,13 @@ async function mensagemEncarregado(msg, contato, deps) {
       const perguntar = !esc.perguntou || agora - new Date(esc.perguntouEm) > REPETIR_APOS_MS;
       if (perguntar) { esc.perguntou = true; esc.perguntouEm = agora.toISOString(); }
       await deps.db.atualizarContato(contato.id, { escolhendoObra: esc });
-      if (perguntar) await deps.wa.texto(contato.id, textoEscolha(obras, primeiroNome(contato.nome)));
+      if (perguntar) await deps.wa.texto(dest(contato), textoEscolha(obras, primeiroNome(contato.nome)));
       return;
     }
     obraId = escolhida.id;
     await deps.db.atualizarContato(contato.id, { obraAtiva: { data: hoje, obraId }, escolhendoObra: null });
     contato.obraAtiva = { data: hoje, obraId };
-    await deps.wa.texto(contato.id, `Certo, ${escolhida.nome}. Se mudar de obra, mande "trocar obra".`);
+    await deps.wa.texto(dest(contato), `Certo, ${escolhida.nome}. Se mudar de obra, mande "trocar obra".`);
     const pend = esc.pendentes || [];
     for (let i = 0; i < pend.length; i++) await registrarNoDia(pend[i], contato, obras.find(o => o.id === obraId), deps, { avaliar: i === pend.length - 1 });
     if (pend.length) return;
@@ -173,7 +175,7 @@ async function registrarNoDia(msg, contato, obra, deps, { avaliar }) {
     try { entrada.texto = await textoDe(msg, deps, `robo-audios/${hoje}/${obra.id}/${msg.wamid}.ogg`); }
     catch (e) { deps.log?.("transcrição falhou", e.message); entrada.texto = "[áudio não entendido]"; entrada.falhou = true; }
   } else if (msg.tipo === "video") {
-    await deps.wa.texto(contato.id, "Vídeo eu ainda não consigo guardar. Manda foto, por favor 📷"); return;
+    await deps.wa.texto(dest(contato), "Vídeo eu ainda não consigo guardar. Manda foto, por favor 📷"); return;
   } else if (msg.tipo === "documento") {
     entrada.texto = `[documento: ${msg.nomeArquivo || "arquivo"}] ${msg.texto || ""}`.trim();
   } else return;
@@ -186,7 +188,7 @@ async function registrarNoDia(msg, contato, obra, deps, { avaliar }) {
       mensagens: [...d.mensagens, entrada], fotos: foto ? [...d.fotos, foto] : d.fotos, versao: (d.versao || 0) + 1 };
   });
   if (!dia) return;   // mensagem repetida
-  if (entrada.falhou) await deps.wa.texto(contato.id, "Não consegui ouvir esse áudio direito. Pode mandar de novo, ou escrever?");
+  if (entrada.falhou) await deps.wa.texto(dest(contato), "Não consegui ouvir esse áudio direito. Pode mandar de novo, ou escrever?");
   if (avaliar) await avaliarDia(hoje, obra.id, contato, obra, deps, { versaoVista: dia.versao, novaFoto: !!foto });
 }
 
@@ -215,7 +217,7 @@ async function avaliarDia(data, obraId, contato, obra, deps, { versaoVista = nul
     // Antes das 15 h só confirma o recebimento, uma vez.
     if (!dia.avisouAnotado) {
       await deps.db.mudarDia(data, obraId, d => ({ ...d, avisouAnotado: true }));
-      await deps.wa.texto(contato.id, `Anotado ✅ Vou guardando tudo da ${obra.nome}. Às ${HORA_CHAMADO}h te chamo pra fechar o RDO.`);
+      await deps.wa.texto(dest(contato), `Anotado ✅ Vou guardando tudo da ${obra.nome}. Às ${HORA_CHAMADO}h te chamo pra fechar o RDO.`);
     }
     return;
   }
@@ -245,13 +247,13 @@ async function fecharRdo(data, obra, contato, dia, deps) {
   const faltou = faltando(dia.campos, (dia.fotos || []).length);
   await deps.db.mudarDia(data, obra.id, d => ({ ...d, status: "concluido", concluidoEm: deps.agora().toISOString(), faltou, resultado: res.acao }));
   if (res.acao === "bloqueado") {
-    await deps.wa.texto(contato.id, `Recebi tudo da ${obra.nome} ✅ O RDO de hoje já tinha sido ${res.status === "aprovado" ? "aprovado" : "mexido"} no sistema, então avisei o Gustavo pra conferir.`);
+    await deps.wa.texto(dest(contato), `Recebi tudo da ${obra.nome} ✅ O RDO de hoje já tinha sido ${res.status === "aprovado" ? "aprovado" : "mexido"} no sistema, então avisei o Gustavo pra conferir.`);
     for (const g of await gestores(deps, obra.id)) if (janelaAberta(g, deps.agora()))
-      await deps.wa.texto(g.id, `ℹ️ ${contato.nome} mandou informações do RDO da ${obra.nome} de ${fmtData(data)}, mas o RDO já estava ${res.status === "aprovado" ? "aprovado" : "editado no CRM"}. As mensagens ficaram guardadas no robô; confira no CRM.`);
+      await deps.wa.texto(dest(g), `ℹ️ ${contato.nome} mandou informações do RDO da ${obra.nome} de ${fmtData(data)}, mas o RDO já estava ${res.status === "aprovado" ? "aprovado" : "editado no CRM"}. As mensagens ficaram guardadas no robô; confira no CRM.`);
     return;
   }
   await dizer(deps, contato, `Pronto, ${primeiroNome(contato.nome)}! RDO de hoje enviado. Obrigado!`);
-  if ((contato.formato || "audio") === "audio") await deps.wa.texto(contato.id, textoConfirmacao(conteudo, obra.nome));
+  if ((contato.formato || "audio") === "audio") await deps.wa.texto(dest(contato), textoConfirmacao(conteudo, obra.nome));
   await notificarGestores(obra, data, conteudo, autor, faltou, deps);
   await proximaObraDoDia(contato, data, deps);
 }
@@ -261,10 +263,10 @@ async function atualizarRdoConcluido(data, obra, contato, dia, deps) {
   const conteudo = conteudoRdo(dia.campos, dia.fotos);
   const autor = `${contato.nome || contato.id} (WhatsApp)`;
   const res = await deps.db.gravarRdoRobo(obra.id, data, conteudo, autor);
-  if (res.acao === "bloqueado") { await deps.wa.texto(contato.id, `Anotei ✅ O RDO de hoje da ${obra.nome} já foi ${res.status === "aprovado" ? "aprovado" : "conferido"}; vou avisar o Gustavo.`); }
-  else await deps.wa.texto(contato.id, `Atualizei o RDO de hoje da ${obra.nome} ✅`);
+  if (res.acao === "bloqueado") { await deps.wa.texto(dest(contato), `Anotei ✅ O RDO de hoje da ${obra.nome} já foi ${res.status === "aprovado" ? "aprovado" : "conferido"}; vou avisar o Gustavo.`); }
+  else await deps.wa.texto(dest(contato), `Atualizei o RDO de hoje da ${obra.nome} ✅`);
   for (const g of await gestores(deps, obra.id)) if (janelaAberta(g, deps.agora()))
-    await deps.wa.texto(g.id, `✏️ ${contato.nome} complementou o RDO da ${obra.nome} de ${fmtData(data)}${res.acao === "bloqueado" ? " (o RDO já estava aprovado/editado; confira no CRM)" : ""}.`);
+    await deps.wa.texto(dest(g), `✏️ ${contato.nome} complementou o RDO da ${obra.nome} de ${fmtData(data)}${res.acao === "bloqueado" ? " (o RDO já estava aprovado/editado; confira no CRM)" : ""}.`);
 }
 
 /** Encarregado com mais de uma obra: depois de fechar uma, chama a próxima pendente. */
@@ -277,7 +279,7 @@ async function proximaObraDoDia(contato, data, deps) {
     if (d?.encarregado && d.telefone !== contato.id) continue;   // outro encarregado cuida dessa
     await deps.db.atualizarContato(contato.id, { obraAtiva: { data, obraId: o.id } });
     await deps.db.mudarDia(data, o.id, x => ({ ...novoDia(contato, o, x), modo: "coletando" }));
-    await deps.wa.texto(contato.id, `Agora vamos para a obra *${o.nome}*. Se hoje não teve nada lá, responda "sem serviço".`);
+    await deps.wa.texto(dest(contato), `Agora vamos para a obra *${o.nome}*. Se hoje não teve nada lá, responda "sem serviço".`);
     return avaliarDia(data, o.id, { ...contato, obraAtiva: { data, obraId: o.id } }, o, deps, { comecar: true });
   }
 }
@@ -289,10 +291,10 @@ async function notificarGestores(obra, data, conteudo, autor, faltou, deps) {
   for (const g of await gestores(deps, obra.id)) {
     const id = `${obra.id}:${data}`;
     if (janelaAberta(g, deps.agora())) {
-      await deps.wa.botoes(g.id, textoRdo(conteudo, { obraNome: obra.nome, data, autor, faltou }),
+      await deps.wa.botoes(dest(g), textoRdo(conteudo, { obraNome: obra.nome, data, autor, faltou }),
         [{ id: `g:aprovar:${id}`, titulo: "Aprovar" }, { id: `g:corrigir:${id}`, titulo: "Corrigir" }]);
     } else {
-      await deps.wa.modelo(g.id, MODELOS.pronto, [paramModelo(obra.nome, 60), fmtData(data), paramModelo(autor, 60), paramModelo(resumoCurto(conteudo), 300)],
+      await deps.wa.modelo(dest(g), MODELOS.pronto, [paramModelo(obra.nome, 60), fmtData(data), paramModelo(autor, 60), paramModelo(resumoCurto(conteudo), 300)],
         [`g:ver:${id}`, `g:aprovar:${id}`, `g:corrigir:${id}`]);
     }
     await deps.db.atualizarContato(g.id, { ultimoRdo: { obraId: obra.id, data, em: deps.agora().toISOString() } });
@@ -301,10 +303,10 @@ async function notificarGestores(obra, data, conteudo, autor, faltou, deps) {
 
 async function mostrarRdo(g, obraId, data, deps, prefixo = "") {
   const r = await deps.db.rdo(obraId, data), o = await deps.db.obra(obraId);
-  if (!r) { await deps.wa.texto(g.id, "Não achei esse RDO."); return; }
+  if (!r) { await deps.wa.texto(dest(g), "Não achei esse RDO."); return; }
   const corpo = prefixo + textoRdo(r, { obraNome: o?.nome || obraId, data, autor: r.autorNome });
-  if (r.status === "enviado") await deps.wa.botoes(g.id, corpo, [{ id: `g:aprovar:${obraId}:${data}`, titulo: "Aprovar" }, { id: `g:corrigir:${obraId}:${data}`, titulo: "Corrigir" }]);
-  else await deps.wa.texto(g.id, corpo + `\n\nSituação: ${r.status}`);
+  if (r.status === "enviado") await deps.wa.botoes(dest(g), corpo, [{ id: `g:aprovar:${obraId}:${data}`, titulo: "Aprovar" }, { id: `g:corrigir:${obraId}:${data}`, titulo: "Corrigir" }]);
+  else await deps.wa.texto(dest(g), corpo + `\n\nSituação: ${r.status}`);
 }
 
 async function aprovar(g, obraId, data, deps) {
@@ -314,7 +316,7 @@ async function aprovar(g, obraId, data, deps) {
     : res.motivo === "ja_aprovado" ? `Esse RDO já estava aprovado${res.por ? ` por ${res.por}` : ""}.`
     : res.motivo === "tarefas" ? `Esse RDO tem tarefas da EAP vinculadas. Aprove pelo CRM, para a produção entrar nas tarefas: construtoravs.net.br`
     : res.motivo === "nao_existe" ? "Não achei esse RDO." : `Não dá para aprovar: o RDO está "${res.status}".`;
-  await deps.wa.texto(g.id, resp);
+  await deps.wa.texto(dest(g), resp);
 }
 
 const ehOk = t => /^(ok|okay|blz|beleza|aprovad[oa]|aprova|aprovar|pode aprovar|sim|👍|✅)[\s!.]*$/i.test(String(t || "").trim());
@@ -326,32 +328,32 @@ async function mensagemGestor(msg, g, deps) {
   if (acao === "aprovar") return aprovar(g, a, b, deps);
   if (acao === "corrigir") {
     await deps.db.atualizarContato(g.id, { corrigindo: { obraId: a, data: b, em: agora.toISOString() } });
-    await deps.wa.texto(g.id, "Pode mandar o que precisa corrigir, por texto ou áudio. Ex.: \"eram 6 serventes, não 4\".");
+    await deps.wa.texto(dest(g), "Pode mandar o que precisa corrigir, por texto ou áudio. Ex.: \"eram 6 serventes, não 4\".");
     return;
   }
   if (acao === "resumo") return enviarResumoTexto(g, a || hoje, deps);
 
   let texto;
   try { texto = await textoDe(msg, deps, `robo-audios/${hoje}/gestor/${msg.wamid}.ogg`); }
-  catch { await deps.wa.texto(g.id, "Não consegui ouvir esse áudio. Pode escrever?"); return; }
+  catch { await deps.wa.texto(dest(g), "Não consegui ouvir esse áudio. Pode escrever?"); return; }
   if (!texto.trim()) return;
 
   if (g.corrigindo && agora - new Date(g.corrigindo.em) < CORRECAO_VALIDA_MS) {
     const { obraId, data } = g.corrigindo;
     const r = await deps.db.rdo(obraId, data);
-    if (!r) { await deps.wa.texto(g.id, "Não achei o RDO para corrigir."); return; }
+    if (!r) { await deps.wa.texto(dest(g), "Não achei o RDO para corrigir."); return; }
     const novos = await deps.ia.corrigir({ rdo: rdoParaCampos(r), correcao: texto });
     const conteudo = conteudoRdo(novos, r.fotos || []);
     conteudo.atividades = [...(r.atividades || []).filter(x => x.itemId), ...conteudo.atividades];
     try { await deps.db.corrigirRdo(obraId, data, conteudo, { uid: g.uid || ROBO_UID, nome: `${g.nome || g.id} (WhatsApp)` }); }
-    catch (e) { await deps.wa.texto(g.id, e.message); return; }
+    catch (e) { await deps.wa.texto(dest(g), e.message); return; }
     await deps.db.atualizarContato(g.id, { corrigindo: null, ultimoRdo: { obraId, data, em: agora.toISOString() } });
     return mostrarRdo(g, obraId, data, deps, "✏️ Corrigido:\n\n");
   }
   if (ehOk(texto) && g.ultimoRdo && agora - new Date(g.ultimoRdo.em) < 12 * 3600e3) return aprovar(g, g.ultimoRdo.obraId, g.ultimoRdo.data, deps);
   if (/^\s*resumo\b/i.test(texto)) return enviarResumoTexto(g, hoje, deps);
   if (/^(oi|ola|opa|e ai|bom dia|boa tarde|boa noite|tudo bem)[\s!?.,]*$/.test(semAcento(texto))) {
-    await deps.wa.texto(g.id, `Oi, ${primeiroNome(g.nome)}! Mande *resumo* para ver o dia, ou pergunte sobre os RDOs (ex.: "o que a Ita Vilela pediu essa semana?").`);
+    await deps.wa.texto(dest(g), `Oi, ${primeiroNome(g.nome)}! Mande *resumo* para ver o dia, ou pergunte sobre os RDOs (ex.: "o que a Ita Vilela pediu essa semana?").`);
     return;
   }
 
@@ -364,7 +366,7 @@ async function mensagemGestor(msg, g, deps) {
   const nomes = {};
   for (const id of obrasIds) nomes[id] = (await deps.db.obra(id))?.nome || id;
   const resposta = await deps.ia.responder({ pergunta: texto, rdos: rdos.map(r => ({ ...r, obra: nomes[r.obra] })), hoje: fmtData(hoje) });
-  await deps.wa.texto(g.id, resposta || "Não encontrei nada sobre isso nos RDOs.");
+  await deps.wa.texto(dest(g), resposta || "Não encontrei nada sobre isso nos RDOs.");
 }
 
 // ---------------------------------------------------------------------
@@ -404,7 +406,7 @@ export async function chamado15h(deps) {
     await deps.db.mudarDia(hoje, obra.id, d => ({ ...novoDia(contato, obra, d), modo: "coletando", chamadoEm: deps.agora().toISOString() }));
     try {
       if (janelaAberta(contato, deps.agora())) await avaliarDia(hoje, obra.id, contato, obra, deps, { comecar: true });
-      else await deps.wa.modelo(contato.id, MODELOS.chamado, [paramModelo(primeiroNome(contato.nome) || "tudo bem", 40), paramModelo(obra.nome, 60)], [`e:comecar:${obra.id}`]);
+      else await deps.wa.modelo(dest(contato), MODELOS.chamado, [paramModelo(primeiroNome(contato.nome) || "tudo bem", 40), paramModelo(obra.nome, 60)], [`e:comecar:${obra.id}`]);
       n++;
     } catch (e) { deps.log?.("chamado falhou", contato.id, e.message); }
   }
@@ -421,15 +423,15 @@ export async function lembrete16h(deps) {
         await deps.db.mudarDia(hoje, obra.id, d => ({ ...novoDia(contato, obra, d), modo: "coletando", perguntaEm: null, lembreteEm: deps.agora().toISOString() }));
         await dizer(deps, contato, `${primeiroNome(contato.nome)}, ainda falta fechar o RDO de hoje da ${obra.nome}.`);
         await avaliarDia(hoje, obra.id, contato, obra, deps, { comecar: true });
-      } else await deps.wa.modelo(contato.id, MODELOS.lembrete, [paramModelo(primeiroNome(contato.nome) || "Olá", 40), paramModelo(obra.nome, 60)], [`e:comecar:${obra.id}`]);
+      } else await deps.wa.modelo(dest(contato), MODELOS.lembrete, [paramModelo(primeiroNome(contato.nome) || "Olá", 40), paramModelo(obra.nome, 60)], [`e:comecar:${obra.id}`]);
     } catch (e) { deps.log?.("lembrete falhou", contato.id, e.message); }
   }
   // Lista para o gestor ligar cobrando.
   const lista = pend.flatMap(p => p.obras.map(o => `${o.nome} (${p.contato.nome || p.contato.id})`));
   if (lista.length) for (const g of (await deps.db.contatos()).filter(ehGestor)) {
     try {
-      if (janelaAberta(g, deps.agora())) await deps.wa.texto(g.id, `⏰ Ainda sem RDO hoje (${fmtData(hoje)}):\n${pend.flatMap(p => p.obras.map(o => `• ${o.nome} — ${p.contato.nome || ""} ${telefoneLegivel(p.contato.id)}`)).join("\n")}`);
-      else await deps.wa.modelo(g.id, MODELOS.pendentes, [fmtData(hoje), paramModelo(lista.join(", "), 900)]);
+      if (janelaAberta(g, deps.agora())) await deps.wa.texto(dest(g), `⏰ Ainda sem RDO hoje (${fmtData(hoje)}):\n${pend.flatMap(p => p.obras.map(o => `• ${o.nome} — ${p.contato.nome || ""} ${telefoneLegivel(p.contato.id)}`)).join("\n")}`);
+      else await deps.wa.modelo(dest(g), MODELOS.pendentes, [fmtData(hoje), paramModelo(lista.join(", "), 900)]);
     } catch (e) { deps.log?.("pendentes falhou", g.id, e.message); }
   }
   return { pendentes: lista.length };
@@ -450,7 +452,7 @@ async function dadosResumo(data, deps) {
 }
 
 async function enviarResumoTexto(g, data, deps) {
-  await deps.wa.texto(g.id, textoResumoDia(data, await dadosResumo(data, deps)));
+  await deps.wa.texto(dest(g), textoResumoDia(data, await dadosResumo(data, deps)));
 }
 
 export async function resumo17h(deps) {
@@ -460,8 +462,8 @@ export async function resumo17h(deps) {
   const com = obras.filter(o => o.rdo).length;
   for (const g of (await deps.db.contatos()).filter(ehGestor)) {
     try {
-      if (janelaAberta(g, deps.agora())) await deps.wa.texto(g.id, textoResumoDia(hoje, obras));
-      else await deps.wa.modelo(g.id, MODELOS.resumo, [fmtData(hoje), String(com), String(obras.length)], [`g:resumo:${hoje}`]);
+      if (janelaAberta(g, deps.agora())) await deps.wa.texto(dest(g), textoResumoDia(hoje, obras));
+      else await deps.wa.modelo(dest(g), MODELOS.resumo, [fmtData(hoje), String(com), String(obras.length)], [`g:resumo:${hoje}`]);
     } catch (e) { deps.log?.("resumo falhou", g.id, e.message); }
   }
   return { obras: obras.length, com };
