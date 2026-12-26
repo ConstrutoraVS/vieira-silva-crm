@@ -1,0 +1,13 @@
+{
+  "functions": [
+    {
+      "source": "robo-whatsapp",
+      "codebase": "robo",
+      "runtime": "nodejs22",
+      "ignore": ["node_modules", "test", ".git", "*.log"]
+    }
+  ],
+  "firestore": {
+    "rules": "firestore.rules"
+  }
+}

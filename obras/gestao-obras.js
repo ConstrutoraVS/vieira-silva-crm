@@ -359,7 +359,7 @@ function renderListaObras() {
   const sub = S.modoHub === "rdo" ? "Escolha a obra para registrar ou aprovar o RDO." : "Escolha a obra para ver o painel, as tarefas, os RDOs e o mapa.";
   el.innerHTML = `
     <div class="obras-intro go-intro"><div><h2>${titulo}</h2><p>${sub}</p></div>
-      ${admin ? `<div class="go-acoes"><button class="btn-export" onclick="GO.criarDemo()">🧪 Criar obra de demonstração</button><button class="btn-new" onclick="GO.novaObra()">+ Nova obra</button></div>` : ""}
+      ${admin ? `<div class="go-acoes"><button class="btn-export" onclick="GO.roboWhatsapp()">🤖 Robô do WhatsApp</button><button class="btn-export" onclick="GO.criarDemo()">🧪 Criar obra de demonstração</button><button class="btn-new" onclick="GO.novaObra()">+ Nova obra</button></div>` : ""}
     </div>
     ${admin && legadas.length ? `<div class="migr-banner"><div><b>Cadastrar ${legadas.length === 1 ? "a obra" : "as obras"} do sistema anterior</b>
       <span>${esc(legadas.map(o => o.nome).join(", "))} ainda ${legadas.length === 1 ? "está" : "estão"} só no arquivo obras.json. Ao cadastrar, nada do mapa é apagado — você define quem acessa e libera Painel, Tarefas e RDO.</span></div>
@@ -1312,7 +1312,7 @@ function desenharRdoEditor() {
   $("obra-corpo").innerHTML = `
   <div class="go-rdo-head">
     <a class="obra-voltar" href="${base}">‹ Relatórios</a>
-    <div class="go-rdo-titulo">RDO de ${fmtData(r.data)} ${chipRdo(r.status)} ${r.versao ? `<span class="go-muted">versão aprovada ${r.versao}</span>` : ""}</div>
+    <div class="go-rdo-titulo">RDO de ${fmtData(r.data)} ${chipRdo(r.status)} ${r.versao ? `<span class="go-muted">versão aprovada ${r.versao}</span>` : ""}${String(r.origem || "").includes("whatsapp") ? ` <span class="go-chip go-wa" title="Montado pelo robô a partir das mensagens do encarregado">🤖 via WhatsApp</span>` : ""}</div>
     <span class="go-flex"></span>
     <button class="btn-export" onclick="GO.pdfRdo()">⬇️ PDF</button>
   </div>
@@ -1348,6 +1348,14 @@ function desenharRdoEditor() {
     ${ativ || '<div class="go-muted">Nenhuma atividade registrada.</div>'}
     ${E ? `<div class="go-picker"><input id="rdo-busca-tarefa" placeholder="🔎 Vincular tarefa: digite o código ou a descrição" autocomplete="off"><div id="rdo-sug" class="go-sug"></div></div>
       <button class="btn-sm" onclick="GO.rdoIncluir('atividades')">+ Atividade sem tarefa vinculada</button>` : ""}
+  </section>
+  <section class="go-sec"><h3>📦 Material solicitado</h3>
+    ${(r.materiais || []).map((m, i) => `<div class="go-linha3"><input data-k="materiais.${i}.item" value="${esc(m.item || "")}" placeholder="Material" ${dis}>
+      <input data-k="materiais.${i}.quantidade" value="${esc(m.quantidade || "")}" placeholder="Quantidade (ex.: 10 sacos)" ${dis}>
+      <select data-k="materiais.${i}.urgente" ${dis}><option value="Não">Normal</option><option value="Sim" ${m.urgente === true || m.urgente === "Sim" ? "selected" : ""}>⚠️ Urgente</option></select>
+      ${E ? `<button class="card-btn del" onclick="GO.rdoRemover('materiais',${i})">🗑</button>` : ""}</div>`).join("") || '<div class="go-muted">Nenhum pedido.</div>'}
+    ${E ? `<button class="btn-sm" onclick="GO.rdoIncluir('materiais')">+ Material</button>` : ""}
+    <div class="fgf" style="margin-top:10px"><label class="fl">📅 Para amanhã (material, gente, liberação)</label><textarea data-k="amanha" ${dis}>${esc(r.amanha || "")}</textarea></div>
   </section>
   <div class="go-cols">
     <section class="go-sec"><h3>⚠️ Ocorrências e impedimentos</h3>
@@ -1400,7 +1408,8 @@ function rdoSet(path, valor) {
 function rdoIncluir(lista) {
   const v = S.rdoEd.v;
   v[lista] = v[lista] || [];
-  v[lista].push(lista === "maoDeObra" ? { funcao: "", empresa: "Própria", qtd: "" } : lista === "equipamentos" ? { nome: "", situacao: "Operando", qtd: 1 } : { itemId: null, descricao: "", obs: "" });
+  v[lista].push(lista === "maoDeObra" ? { funcao: "", empresa: "Própria", qtd: "" } : lista === "equipamentos" ? { nome: "", situacao: "Operando", qtd: 1 }
+    : lista === "materiais" ? { item: "", quantidade: "", urgente: false } : { itemId: null, descricao: "", obs: "" });
   S.rdoEd.dirty = true; desenharRdoEditor();
 }
 function rdoRemover(lista, i) { S.rdoEd.v[lista].splice(i, 1); S.rdoEd.dirty = true; desenharRdoEditor(); }
@@ -1464,6 +1473,8 @@ function normalizarRdo(v) {
         qtd: num(a.qtd, `${rot} — quantidade do dia`), percentual: num(a.percentual, `${rot} — avanço`, { max: 100 }), obs: (a.obs || "").trim() };
     }),
     ocorrencias: (v.ocorrencias || "").trim(), impedimentos: (v.impedimentos || "").trim(), observacoes: (v.observacoes || "").trim(),
+    materiais: (v.materiais || []).filter(m => (m.item || "").trim()).map(m => ({ item: m.item.trim(), quantidade: String(m.quantidade || "").trim(), urgente: m.urgente === true || m.urgente === "Sim" })),
+    amanha: (v.amanha || "").trim(),
     fotos: (v.fotos || []).map(f => ({ id: f.id, nome: f.nome, tipo: f.tipo || "", tamanho: f.tamanho || 0, thumb: f.thumb || null, legenda: (f.legenda || "").trim() }))
   };
   if (out.atividades.filter(a => a.itemId).length > MAX_ATIV_RDO) erros.push(`Máximo de ${MAX_ATIV_RDO} tarefas vinculadas por RDO.`);
@@ -1902,7 +1913,8 @@ async function pdfRdo() {
     y = tab(y, ["Função", "Empresa", "Qtd."], (r.maoDeObra || []).map(m => [m.funcao, m.empresa, m.qtd]));
     y = tab(y, ["Equipamento", "Situação", "Qtd."], (r.equipamentos || []).map(m => [m.nome, m.situacao, m.qtd]));
     y = tab(y, ["Código", "Atividade", "Qtd. do dia", "Avanço após (%)", "Observação"], (r.atividades || []).map(a => [a.codigo || "", a.descricao, a.qtd ? `${fmtNum(parseNum(a.qtd))} ${a.unidade || ""}` : "", a.percentual !== "" && a.percentual != null ? fmtPct(parseNum(a.percentual)) : "", a.obs || ""]));
-    for (const [t, v] of [["Ocorrências", r.ocorrencias], ["Impedimentos", r.impedimentos], ["Observações", r.observacoes]]) if (v) { y = tab(y, [t], [[v]]); }
+    if ((r.materiais || []).length) y = tab(y, ["Material solicitado", "Quantidade", "Urgente"], r.materiais.map(m => [m.item, m.quantidade || "", m.urgente ? "Sim" : ""]));
+    for (const [t, v] of [["Para amanhã", r.amanha], ["Ocorrências", r.ocorrencias], ["Impedimentos", r.impedimentos], ["Observações", r.observacoes]]) if (v) { y = tab(y, [t], [[v]]); }
     const fotos = (r.fotos || []).filter(f => f.thumb);
     if (fotos.length) {
       if (y > 230) { pdf.addPage(); y = 15; }
@@ -2210,8 +2222,110 @@ async function apagarDemo() {
 // ---------------------------------------------------------------------
 // Funções chamadas pelos botões (onclick)
 // ---------------------------------------------------------------------
+
+// ---------------------------------------------------------------------
+// Robô do WhatsApp — quem fala com o robô, de quais obras, e quando ele chama
+// (o robô em si roda no servidor: pasta robo-whatsapp/)
+// ---------------------------------------------------------------------
+const PAPEIS_ROBO = { encarregado: "Encarregado (manda o RDO)", gestor: "Gestor (recebe e aprova)", ambos: "Os dois" };
+const FORMATOS_ROBO = { audio: "Áudio", texto: "Texto", ambos: "Áudio e texto" };
+const DIAS_SEMANA = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+const telRobo = t => {
+  let s = String(t || "").replace(/\D/g, "");
+  if (s.length === 10 || s.length === 11) s = "55" + s;
+  if (s.length === 12 && s.startsWith("55") && /[6-9]/.test(s[4])) s = s.slice(0, 4) + "9" + s.slice(4);
+  return s;
+};
+const telLegivel = t => { const s = telRobo(t); return s.length === 13 ? `(${s.slice(2, 4)}) ${s.slice(4, 9)}-${s.slice(9)}` : s; };
+
+async function roboWhatsapp() {
+  if (C.perfil() !== "admin") return;
+  abrirModal({ titulo: "🤖 Robô do WhatsApp", corpo: `<div class="go-carregando">Carregando…</div>`, largura: "920px" });
+  let contatos, cfg, desc;
+  try {
+    const [c, g, d] = await Promise.all([getDocs(collection(C.db, "robo_contatos")), getDoc(doc(C.db, "robo_config", "geral")), getDocs(collection(C.db, "robo_desconhecidos"))]);
+    contatos = c.docs.map(x => ({ id: x.id, ...x.data() }));
+    cfg = { ativo: true, diasSemana: [1, 2, 3, 4, 5], feriados: [], ...(g.exists() ? g.data() : {}) };
+    desc = d.docs.map(x => ({ id: x.id, ...x.data() })).filter(x => !contatos.some(c => c.id === x.id));
+  } catch (e) { $("go-modal-box").querySelector(".go-fg").innerHTML = `<div class="go-erro">${esc(erroMsg(e))}</div>`; return; }
+  const obras = S.obras.filter(o => !o.legado && !o.demo);
+  const linha = (c, i) => `<div class="go-box go-robo-c" data-i="${i}">
+    <div class="go-grid3">
+      <div class="fgf"><label class="fl">Nome</label><input data-c="nome" value="${esc(c.nome || "")}" placeholder="Ex.: Zé Carlos"></div>
+      <div class="fgf"><label class="fl">WhatsApp (com DDD)</label><input data-c="telefone" value="${esc(c.id ? telLegivel(c.id) : c.telefone || "")}" placeholder="(81) 99999-9999" inputmode="tel" ${c.id ? "disabled" : ""}></div>
+      <div class="fgf"><label class="fl">Papel</label><select data-c="papel">${Object.entries(PAPEIS_ROBO).map(([k, v]) => `<option value="${k}" ${c.papel === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+      <div class="fgf"><label class="fl">Robô fala com ele em</label><select data-c="formato">${Object.entries(FORMATOS_ROBO).map(([k, v]) => `<option value="${k}" ${(c.formato || "audio") === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+      <div class="fgf"><label class="fl">Usuário no CRM (opcional)</label><select data-c="uid"><option value="">—</option>${S.usuarios.map(u => `<option value="${esc(u.id)}" ${c.uid === u.id ? "selected" : ""}>${esc(u.nome || u.email)}</option>`).join("")}</select></div>
+      <div class="fgf"><label class="fl">Situação</label><select data-c="ativo"><option value="1">Ativo</option><option value="0" ${c.ativo === false ? "selected" : ""}>Desligado</option></select></div>
+    </div>
+    <div class="fgf"><label class="fl">Obras <span class="go-muted">(encarregado: obras dele · gestor: deixe vazio para receber todas)</span></label>
+      <div class="go-robo-obras">${obras.map(o => `<label><input type="checkbox" data-obra="${esc(o.id)}" ${((c.papel === "gestor" ? c.obrasGestor : c.obras) || []).includes(o.id) ? "checked" : ""}> ${esc(o.nome)}</label>`).join("") || '<span class="go-muted">Nenhuma obra cadastrada.</span>'}</div></div>
+    ${c.ultimaEntradaEm ? `<div class="go-dica">Última mensagem: ${fmtDataHora(c.ultimaEntradaEm)}</div>` : ""}
+  </div>`;
+  const desenharLista = () => {
+    $("robo-lista").innerHTML = contatos.map(linha).join("") || '<div class="go-muted">Ninguém cadastrado ainda.</div>';
+  };
+  $("go-modal-box").querySelector(".go-fg").innerHTML = `
+    <p class="go-dica" style="margin-top:0">Número do robô: <b>(81) 99503-0502</b>. Às <b>15h</b> ele chama os encarregados, às <b>16h</b> cobra quem não respondeu e avisa os gestores, às <b>17h</b> manda o resumo do dia.</p>
+    <div class="go-box"><div class="go-box-t">Funcionamento</div>
+      <div class="go-grid3">
+        <div class="fgf"><label class="fl">Robô</label><select id="robo-ativo"><option value="1">Ligado</option><option value="0" ${cfg.ativo === false ? "selected" : ""}>Desligado (não chama ninguém)</option></select></div>
+        <div class="fgf"><label class="fl">Dias em que chama</label><div class="go-robo-obras">${DIAS_SEMANA.map((d, i) => `<label><input type="checkbox" data-dia="${i}" ${cfg.diasSemana.includes(i) ? "checked" : ""}> ${d}</label>`).join("")}</div></div>
+        <div class="fgf"><label class="fl">Feriados (um por linha, DD/MM/AAAA)</label><textarea id="robo-feriados" rows="3">${esc((cfg.feriados || []).map(fmtData).join("\n"))}</textarea></div>
+      </div></div>
+    ${desc.length ? `<div class="migr-banner"><div><b>Escreveram para o robô sem cadastro</b><span>${desc.map(d => `${esc(d.nomePerfil || "Sem nome")} · ${esc(telLegivel(d.id))}`).join("<br>")}</span></div>
+      <button class="btn-migr" id="robo-desc">Incluir na lista</button></div>` : ""}
+    <div class="go-box-t" style="margin:14px 0 6px">Contatos</div>
+    <div id="robo-lista"></div>
+    <button class="btn-sm" id="robo-novo">+ Pessoa</button>
+    <div class="go-erro" id="robo-err"></div>`;
+  $("go-modal-box").querySelector(".mf")?.remove();
+  $("go-modal-box").insertAdjacentHTML("beforeend", `<div class="mf"><button class="btn-cancel" onclick="GO.fecharModal()">Fechar</button><button class="btn-save" id="robo-salvar">Salvar</button></div>`);
+  const lerLista = () => {
+    document.querySelectorAll(".go-robo-c").forEach(el => {
+      const c = contatos[+el.dataset.i];
+      el.querySelectorAll("[data-c]").forEach(x => { c[x.dataset.c] = x.dataset.c === "ativo" ? x.value === "1" : x.value; });
+      c.obrasSel = [...el.querySelectorAll("[data-obra]:checked")].map(x => x.dataset.obra);
+    });
+  };
+  desenharLista();
+  $("robo-novo").onclick = () => { lerLista(); contatos.push({ papel: "encarregado", formato: "audio", ativo: true, novo: true }); desenharLista(); };
+  if ($("robo-desc")) $("robo-desc").onclick = () => { lerLista(); for (const d of desc) contatos.push({ telefone: d.id, nome: d.nomePerfil || "", papel: "encarregado", formato: "audio", ativo: true, novo: true, desconhecido: d.id }); desc = []; $("robo-desc").closest(".migr-banner").remove(); desenharLista(); };
+  $("robo-salvar").onclick = async () => {
+    lerLista();
+    const err = $("robo-err"); err.textContent = "";
+    const feriados = [];
+    for (const l of $("robo-feriados").value.split(/\n+/).map(x => x.trim()).filter(Boolean)) {
+      const m = l.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      if (!m) { err.textContent = `Feriado inválido: “${l}”. Use DD/MM/AAAA.`; return; }
+      feriados.push(`${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`);
+    }
+    const vistos = new Set();
+    for (const c of contatos) {
+      const tel = c.id || telRobo(c.telefone);
+      if (!(c.nome || "").trim()) { err.textContent = "Preencha o nome de todos os contatos."; return; }
+      if (!/^55\d{10,11}$/.test(tel)) { err.textContent = `Telefone inválido para ${c.nome}. Use DDD + número.`; return; }
+      if (vistos.has(tel)) { err.textContent = `O número ${telLegivel(tel)} aparece duas vezes.`; return; }
+      vistos.add(tel);
+      if (c.papel !== "gestor" && !c.obrasSel.length && c.ativo) { err.textContent = `Marque ao menos uma obra para ${c.nome}.`; return; }
+      c.id = tel;
+    }
+    $("robo-salvar").disabled = true;
+    try {
+      const b = writeBatch(C.db);
+      b.set(doc(C.db, "robo_config", "geral"), { ativo: $("robo-ativo").value === "1", diasSemana: [...document.querySelectorAll("[data-dia]:checked")].map(x => +x.dataset.dia), feriados, atualizadoEm: serverTimestamp(), atualizadoPor: uid() }, { merge: true });
+      for (const c of contatos) {
+        b.set(doc(C.db, "robo_contatos", c.id), { nome: c.nome.trim(), telefone: c.id, papel: c.papel, formato: c.formato || "audio", ativo: c.ativo !== false, uid: c.uid || null,
+          obras: c.papel === "gestor" ? [] : c.obrasSel, obrasGestor: c.papel === "encarregado" ? [] : (c.papel === "gestor" ? c.obrasSel : []), atualizadoEm: serverTimestamp(), atualizadoPor: uid() }, { merge: true });
+        if (c.desconhecido) b.delete(doc(C.db, "robo_desconhecidos", c.desconhecido));
+      }
+      await b.commit();
+      fecharModal(); toast("Robô atualizado");
+    } catch (e) { err.textContent = erroMsg(e); $("robo-salvar").disabled = false; }
+  };
+}
 window.GO = {
-  fecharModal, novaObra, migrarLegadas, criarDemo, apagarDemo,
+  fecharModal, roboWhatsapp, novaObra, migrarLegadas, criarDemo, apagarDemo,
   abrirItem, excluirItem, mover, ajustarProducao, anexarItem, removerAnexoItem, carregarHistItem, baixarArquivo,
   alternar: id => { S.ui.abertos.has(id) ? S.ui.abertos.delete(id) : S.ui.abertos.add(id); renderLinhas(); },
   expandir: tudo => { S.ui.abertos = tudo ? new Set(S.itens.filter(i => i.tipo !== "tarefa").map(i => i.id)) : new Set(); renderLinhas(); },
@@ -2230,6 +2344,9 @@ function injetarCss() {
   if ($("go-css")) return;
   const s = document.createElement("style"); s.id = "go-css";
   s.textContent = `
+.go-chip.go-wa{background:#E7F8EE;color:#11684D}
+.go-robo-obras{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px}.go-robo-obras label{display:flex;align-items:center;gap:5px;cursor:pointer}
+.go-robo-c{margin-bottom:10px}
 #obras-app .go-intro{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .go-acoes{display:flex;gap:8px;flex-wrap:wrap}
 .go-demo{font-size:10.5px;font-weight:800;letter-spacing:.04em;padding:3px 8px;border-radius:20px;background:#FCE8F3;color:#9D174D;margin-right:6px;vertical-align:middle}
