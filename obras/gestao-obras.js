@@ -2238,6 +2238,17 @@ const telRobo = t => {
 };
 const telLegivel = t => { const s = telRobo(t); return s.length === 13 ? `(${s.slice(2, 4)}) ${s.slice(4, 9)}-${s.slice(9)}` : s; };
 
+function statusBoasVindas(c) {
+  if (c.boasVindasErro) return /template|modelo|132001|does not exist/i.test(c.boasVindasErro)
+    ? "⚠️ Não saiu: a Meta ainda não aprovou a mensagem de apresentação. Tente de novo mais tarde."
+    : `⚠️ Não saiu: ${esc(c.boasVindasErro)}`;
+  if (c.boasVindasResultado === "sem_obra") return "⚠️ Marque a obra do encarregado e salve antes de enviar.";
+  if (c.boasVindasEm) return `✅ Boas-vindas enviadas em ${fmtDataHora(c.boasVindasEm)}`;
+  if (c.boasVindasPedidoEm) return "⏳ Enviando… (pode levar alguns segundos)";
+  if (!c.id || c.novo) return "Salve o contato para poder enviar as boas-vindas.";
+  return "Boas-vindas ainda não enviadas.";
+}
+
 async function roboWhatsapp() {
   if (C.perfil() !== "admin") return;
   abrirModal({ titulo: "🤖 Robô do WhatsApp", corpo: `<div class="go-carregando">Carregando…</div>`, largura: "920px" });
@@ -2260,11 +2271,13 @@ async function roboWhatsapp() {
     </div>
     <div class="fgf"><label class="fl">Obras <span class="go-muted">(encarregado: obras dele · gestor: deixe vazio para receber todas)</span></label>
       <div class="go-robo-obras">${obras.map(o => `<label><input type="checkbox" data-obra="${esc(o.id)}" ${((c.papel === "gestor" ? c.obrasGestor : c.obras) || []).includes(o.id) ? "checked" : ""}> ${esc(o.nome)}</label>`).join("") || '<span class="go-muted">Nenhuma obra cadastrada.</span>'}</div></div>
-    <div class="go-dica">${c.boasVindasErro ? `⚠️ Apresentação do Vini não saiu: ${esc(c.boasVindasErro)}`
-      : c.boasVindasEm ? `✅ Apresentação do Vini enviada em ${fmtDataHora(c.boasVindasEm)}`
-      : c.boasVindasPedidoEm ? "⏳ Enviando a apresentação do Vini…" : c.id ? "Apresentação do Vini ainda não enviada." : "Ao salvar, o Vini manda a mensagem de apresentação para este número."}
-      ${c.ultimaEntradaEm ? ` · Última mensagem: ${fmtDataHora(c.ultimaEntradaEm)}` : ""}
-      ${c.id ? ` · <label style="display:inline-flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" data-c="reenviar"> ${c.boasVindasEm ? "reenviar" : "enviar"} apresentação ao salvar</label>` : ""}</div>
+    <div class="go-robo-bv">
+      ${c.id && !c.novo ? `<button class="btn-sm" type="button" data-bv="${esc(c.id)}">👋 ${c.boasVindasEm ? "Reenviar" : "Enviar"} boas-vindas</button>` : ""}
+      <span class="go-dica" data-bv-status="${esc(c.id || "")}">${statusBoasVindas(c)}</span>
+    </div>
+    <div class="go-dica">
+      ${c.ultimaEntradaEm ? `Última mensagem: ${fmtDataHora(c.ultimaEntradaEm)}` : ""}
+</div>
   </div>`;
   const desenharLista = () => {
     $("robo-lista").innerHTML = contatos.map(linha).join("") || '<div class="go-muted">Ninguém cadastrado ainda.</div>';
@@ -2293,6 +2306,25 @@ async function roboWhatsapp() {
     });
   };
   desenharLista();
+  // Botão de boas-vindas: o Vini se apresenta e pede para salvar o número (feito pelo servidor, função "apresentar").
+  $("robo-lista").addEventListener("click", async ev => {
+    const b = ev.target.closest("[data-bv]"); if (!b) return;
+    const id = b.dataset.bv, c = contatos.find(x => x.id === id);
+    if (!c || c.ativo === false) { toast("Contato desligado: ligue e salve antes de enviar."); return; }
+    const st = document.querySelector(`[data-bv-status="${CSS.escape(id)}"]`);
+    b.disabled = true; st.textContent = "⏳ Enviando…";
+    try {
+      const pedido = new Date().toISOString();
+      await setDoc(doc(C.db, "robo_contatos", id), { boasVindasPedidoEm: pedido, boasVindasErro: null }, { merge: true });
+      for (let i = 0; i < 15; i++) {
+        await new Promise(r => setTimeout(r, 2000));
+        const d = (await getDoc(doc(C.db, "robo_contatos", id))).data() || {};
+        if (d.boasVindasAtendido === pedido) { Object.assign(c, d); break; }
+      }
+      st.textContent = statusBoasVindas(c.boasVindasAtendido ? c : { ...c, boasVindasPedidoEm: pedido });
+    } catch (e) { st.textContent = "⚠️ " + erroMsg(e); }
+    b.disabled = false;
+  });
   $("robo-novo").onclick = () => { lerLista(); contatos.push({ papel: "encarregado", formato: "audio", ativo: true, novo: true }); desenharLista(); };
   if ($("robo-desc")) $("robo-desc").onclick = () => { lerLista(); for (const d of desc) contatos.push({ telefone: d.id, nome: d.nomePerfil || "", papel: "encarregado", formato: "audio", ativo: true, novo: true, desconhecido: d.id }); desc = []; $("robo-desc").closest(".migr-banner").remove(); desenharLista(); };
   $("robo-salvar").onclick = async () => {
@@ -2321,11 +2353,12 @@ async function roboWhatsapp() {
       for (const c of contatos) {
         b.set(doc(C.db, "robo_contatos", c.id), { nome: c.nome.trim(), telefone: c.id, papel: c.papel, formato: c.formato || "audio", ativo: c.ativo !== false, uid: c.uid || null,
           obras: c.papel === "gestor" ? [] : c.obrasSel, obrasGestor: c.papel === "encarregado" ? [] : (c.papel === "gestor" ? c.obrasSel : []), atualizadoEm: serverTimestamp(), atualizadoPor: uid(),
-          ...((c.novo || c.reenviar) && c.ativo !== false ? { boasVindasPedidoEm: new Date().toISOString(), boasVindasErro: null } : {}) }, { merge: true });
+          }, { merge: true });
         if (c.desconhecido) b.delete(doc(C.db, "robo_desconhecidos", c.desconhecido));
       }
       await b.commit();
-      fecharModal(); toast("Robô atualizado");
+      toast("Contatos salvos. Agora você pode enviar as boas-vindas.");
+      roboWhatsapp();   // reabre já com o botão de boas-vindas nos contatos novos
     } catch (e) { err.textContent = erroMsg(e); $("robo-salvar").disabled = false; }
   };
 }
@@ -2352,6 +2385,7 @@ function injetarCss() {
 .go-chip.go-wa{background:#E7F8EE;color:#11684D}
 .go-robo-obras{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px}.go-robo-obras label{display:flex;align-items:center;gap:5px;cursor:pointer}
 .go-robo-c{margin-bottom:10px}
+.go-robo-bv{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 2px}
 #obras-app .go-intro{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .go-acoes{display:flex;gap:8px;flex-wrap:wrap}
 .go-demo{font-size:10.5px;font-weight:800;letter-spacing:.04em;padding:3px 8px;border-radius:20px;background:#FCE8F3;color:#9D174D;margin-right:6px;vertical-align:middle}
