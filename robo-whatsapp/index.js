@@ -5,8 +5,9 @@
 //   chamado15h     chama os encarregados para fechar o RDO
 //   lembrete16h    cobra quem não respondeu e avisa os gestores
 //   resumo17h      resumo do dia para os gestores
+//   apresentar     mensagem de boas-vindas do Vini quando alguém é cadastrado no CRM
 import { onRequest } from "firebase-functions/v2/https";
-import { onDocumentCreated } from "firebase-functions/v2/firestore";
+import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { defineSecret, defineString } from "firebase-functions/params";
 import { logger } from "firebase-functions";
@@ -78,6 +79,22 @@ export const processar = onDocumentCreated({ document: "robo_entrada/{wamid}", r
     logger.error("falha ao processar mensagem", msg.wamid, e);
     await d.db.marcarEntrada(msg.wamid, { erro: String(e.message || e).slice(0, 500), erroEm: new Date().toISOString() });
     try { await d.wa.texto(msg.de, "Tive um problema para registrar sua última mensagem. Pode mandar de novo daqui a pouco?"); } catch { /* sem saída */ }
+  }
+});
+
+// Cadastro no CRM: quando o admin pede a apresentação (boasVindasPedidoEm), o robô manda uma vez.
+export const apresentar = onDocumentWritten({ document: "robo_contatos/{tel}", region: REGIAO, secrets: SEGREDOS, maxInstances: 5 }, async ev => {
+  const depois = ev.data?.after?.data(); if (!depois) return;
+  const pedido = depois.boasVindasPedidoEm;
+  if (!pedido || depois.boasVindasAtendido === pedido) return;
+  const d = await deps();
+  const ref = ev.data.after.ref;
+  try {
+    const r = await conversa.boasVindas({ id: ev.params.tel, ...depois }, d);
+    await ref.set({ boasVindasAtendido: pedido, boasVindasEm: new Date().toISOString(), boasVindasResultado: r.enviado || r.pulado, boasVindasErro: null }, { merge: true });
+  } catch (e) {
+    logger.error("apresentação falhou", ev.params.tel, e);
+    await ref.set({ boasVindasAtendido: pedido, boasVindasErro: String(e.message || e).slice(0, 300) }, { merge: true });
   }
 });
 

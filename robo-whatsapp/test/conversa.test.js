@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { bancoSimulado, whatsappSimulado, vozSimulada, iaSimulada, relogio, msg } from "./simulado.js";
-import { processarMensagem, chamado15h, lembrete16h, resumo17h } from "../src/conversa.js";
+import { processarMensagem, chamado15h, lembrete16h, resumo17h, boasVindas } from "../src/conversa.js";
 import { normalizarTelefone, paramModelo, dataLocal, horaLocal } from "../src/util.js";
 import { assinaturaValida, lerWebhook } from "../src/whatsapp.js";
 import { textoResumoDia, conteudoRdo } from "../src/rdo.js";
@@ -236,4 +236,19 @@ test("resumo do dia em texto", () => {
   const t = textoResumoDia("2026-12-28", [{ obraNome: "A", encarregado: "Zé", rdo: { ...r, status: "enviado" } }, { obraNome: "B", encarregado: "João", rdo: null }]);
   assert.match(t, /⚠️ \*Urgente:\*\n• A: falta 10 sacos cimento/);
   assert.match(t, /📅 \*Para amanhã:\*\n• A: areia/);
+});
+
+test("boas-vindas do Vini: encarregado com a lista de obras, gestor sem obra; botão abre a conversa", async () => {
+  const MARIA = "5581955550005";
+  const { wa, fala, deps, db } = mundo("2026-12-28T10:00:00", { contatos: [{ id: MARIA, nome: "Maria Souza", papel: "encarregado", obras: ["ita", "sol", "velha"], ativo: true }] });
+  assert.deepEqual(await boasVindas(await db.contato(MARIA), deps), { enviado: "rdo_boas_vindas" });
+  const m = wa.para(MARIA)[0];
+  assert.deepEqual(m.params, ["Maria", "Clínica Ita Vilela e Instituto Solidare"]);
+  assert.deepEqual(m.payloads, ["e:oi"]);
+  await boasVindas(await db.contato(GUSTAVO), deps);
+  assert.equal(wa.para(GUSTAVO)[0].nome, "rdo_boas_vindas_gestor");
+  wa.limpar();
+  await fala(ZE, "botao", { payload: "e:oi", texto: "Oi, Vini!" });
+  assert.match(ultimaFala(wa, ZE), /Oi, Zé! Tudo certo/);
+  assert.equal(await db.dia("2026-12-28", "ita"), null);   // o "oi" não entra no diário
 });

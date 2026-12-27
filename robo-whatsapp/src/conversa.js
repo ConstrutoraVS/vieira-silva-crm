@@ -12,8 +12,12 @@ const REPETIR_APOS_MS = 45e3;             // não repete a mesma pergunta em men
 const CORRECAO_VALIDA_MS = 2 * 3600e3;
 
 export const MODELOS = {
-  chamado: "rdo_chamado", lembrete: "rdo_lembrete", pronto: "rdo_pronto", pendentes: "rdo_pendentes", resumo: "resumo_pronto"
+  chamado: "rdo_chamado", lembrete: "rdo_lembrete", pronto: "rdo_pronto", pendentes: "rdo_pendentes", resumo: "resumo_pronto",
+  boasVindas: "rdo_boas_vindas", boasVindasGestor: "rdo_boas_vindas_gestor"
 };
+
+/** Nome do assistente nas conversas. */
+export const ASSISTENTE = process.env.ROBO_NOME || "Vini";
 
 /** Para onde enviar: o número exatamente como o WhatsApp mandou (alguns celulares antigos vêm sem o 9). */
 const dest = c => c.waId || c.id;
@@ -76,7 +80,7 @@ export async function processarMensagem(msg, deps) {
 
 async function desconhecido(msg, deps) {
   const primeiraVez = await deps.db.registrarDesconhecido(msg.de, { nomePerfil: msg.nomePerfil || "", ultimaMensagem: (msg.texto || `[${msg.tipo}]`).slice(0, 300) });
-  if (primeiraVez) await deps.wa.texto(msg.de, "Olá! Este é o número do robô de RDO da Construtora Vieira & Silva. Seu número ainda não está cadastrado. Fale com o Gustavo para liberar o acesso.");
+  if (primeiraVez) await deps.wa.texto(msg.de, `Olá! Eu sou o ${ASSISTENTE}, assistente virtual do Diário de Obra da Construtora Vieira & Silva. Seu número ainda não está cadastrado. Fale com o Gustavo para liberar o acesso.`);
 }
 
 /** Texto da mensagem: áudio vira transcrição. */
@@ -147,6 +151,10 @@ async function mensagemEncarregado(msg, contato, deps) {
   }
 
   const obra = obras.find(o => o.id === obraId);
+  if (acao === "oi") {
+    await dizer(deps, contato, `Oi, ${primeiroNome(contato.nome)}! Tudo certo, estamos conectados. Às ${HORA_CHAMADO} horas eu te chamo pra gente fazer o diário de obra. Se quiser, pode ir me mandando fotos e áudios durante o dia.`);
+    return;
+  }
   if (acao === "comecar") {
     await deps.db.mudarDia(hoje, obraId, d => ({ ...novoDia(contato, obra, d), modo: "coletando" }));
     return avaliarDia(hoje, obraId, contato, obra, deps, { comecar: true });
@@ -229,7 +237,7 @@ async function avaliarDia(data, obraId, contato, obra, deps, { versaoVista = nul
   if (dia.perguntaAtual === prox.id && dia.perguntaEm && agora - new Date(dia.perguntaEm) < REPETIR_APOS_MS && !comecar) return;
   const primeira = !Object.keys(dia.tentativas || {}).length;
   const repetindo = dia.perguntaAtual === prox.id;
-  const texto = primeira ? `E aí, ${primeiroNome(contato.nome) || "tudo bem"}! Bora fechar o RDO de hoje da ${obra.nome}. ${prox.texto}` : repetindo ? `Só pra confirmar: ${prox.texto.charAt(0).toLowerCase()}${prox.texto.slice(1)}` : prox.texto;
+  const texto = primeira ? `E aí, ${primeiroNome(contato.nome) || "tudo bem"}! Aqui é o ${ASSISTENTE}. Bora fechar o diário de hoje da ${obra.nome}. ${prox.texto}` : repetindo ? `Só pra confirmar: ${prox.texto.charAt(0).toLowerCase()}${prox.texto.slice(1)}` : prox.texto;
   await deps.db.mudarDia(data, obraId, d => ({ ...d, modo: "coletando", perguntaAtual: prox.id, perguntaEm: agora.toISOString(),
     tentativas: { ...(d.tentativas || {}), [prox.id]: ((d.tentativas || {})[prox.id] || 0) + 1 }, mensagens: [...d.mensagens, msgRobo(texto, agora)] }));
   await dizer(deps, contato, texto);
@@ -332,6 +340,10 @@ async function mensagemGestor(msg, g, deps) {
     return;
   }
   if (acao === "resumo") return enviarResumoTexto(g, a || hoje, deps);
+  if (acao === "oi") {
+    await deps.wa.texto(dest(g), `Oi, ${primeiroNome(g.nome)}! Tudo certo. Quando um RDO ficar pronto eu te mando aqui pra aprovar, e às 17h chega o resumo do dia. Pode me perguntar sobre as obras quando quiser, ou mandar *resumo*.`);
+    return;
+  }
 
   let texto;
   try { texto = await textoDe(msg, deps, `robo-audios/${hoje}/gestor/${msg.wamid}.ogg`); }
@@ -467,4 +479,25 @@ export async function resumo17h(deps) {
     } catch (e) { deps.log?.("resumo falhou", g.id, e.message); }
   }
   return { obras: obras.length, com };
+}
+
+// ---------------------------------------------------------------------
+// Apresentação (quando a pessoa é cadastrada no CRM)
+// ---------------------------------------------------------------------
+/**
+ * Manda o modelo de boas-vindas. Encarregado: nome + obras dele. Gestor: só o nome.
+ * Quem é "ambos" recebe a de encarregado (que é a que precisa do botão para abrir a conversa).
+ */
+export async function boasVindas(contato, deps) {
+  if (!contato || contato.ativo === false) return { pulado: "inativo" };
+  if (ehEncarregado(contato)) {
+    const obras = await obrasDoEncarregado(contato, deps);
+    if (!obras.length) return { pulado: "sem_obra" };
+    const nomes = obras.map(o => o.nome);
+    const lista = nomes.length > 1 ? nomes.slice(0, -1).join(", ") + " e " + nomes.at(-1) : nomes[0];
+    await deps.wa.modelo(dest(contato), MODELOS.boasVindas, [paramModelo(primeiroNome(contato.nome) || "tudo bem", 40), paramModelo(lista, 200)], ["e:oi"]);
+    return { enviado: MODELOS.boasVindas };
+  }
+  await deps.wa.modelo(dest(contato), MODELOS.boasVindasGestor, [paramModelo(primeiroNome(contato.nome) || "tudo bem", 40)], ["g:oi"]);
+  return { enviado: MODELOS.boasVindasGestor };
 }

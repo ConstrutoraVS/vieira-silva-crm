@@ -2260,7 +2260,11 @@ async function roboWhatsapp() {
     </div>
     <div class="fgf"><label class="fl">Obras <span class="go-muted">(encarregado: obras dele · gestor: deixe vazio para receber todas)</span></label>
       <div class="go-robo-obras">${obras.map(o => `<label><input type="checkbox" data-obra="${esc(o.id)}" ${((c.papel === "gestor" ? c.obrasGestor : c.obras) || []).includes(o.id) ? "checked" : ""}> ${esc(o.nome)}</label>`).join("") || '<span class="go-muted">Nenhuma obra cadastrada.</span>'}</div></div>
-    ${c.ultimaEntradaEm ? `<div class="go-dica">Última mensagem: ${fmtDataHora(c.ultimaEntradaEm)}</div>` : ""}
+    <div class="go-dica">${c.boasVindasErro ? `⚠️ Apresentação do Vini não saiu: ${esc(c.boasVindasErro)}`
+      : c.boasVindasEm ? `✅ Apresentação do Vini enviada em ${fmtDataHora(c.boasVindasEm)}`
+      : c.boasVindasPedidoEm ? "⏳ Enviando a apresentação do Vini…" : c.id ? "Apresentação do Vini ainda não enviada." : "Ao salvar, o Vini manda a mensagem de apresentação para este número."}
+      ${c.ultimaEntradaEm ? ` · Última mensagem: ${fmtDataHora(c.ultimaEntradaEm)}` : ""}
+      ${c.id ? ` · <label style="display:inline-flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" data-c="reenviar"> ${c.boasVindasEm ? "reenviar" : "enviar"} apresentação ao salvar</label>` : ""}</div>
   </div>`;
   const desenharLista = () => {
     $("robo-lista").innerHTML = contatos.map(linha).join("") || '<div class="go-muted">Ninguém cadastrado ainda.</div>';
@@ -2284,7 +2288,7 @@ async function roboWhatsapp() {
   const lerLista = () => {
     document.querySelectorAll(".go-robo-c").forEach(el => {
       const c = contatos[+el.dataset.i];
-      el.querySelectorAll("[data-c]").forEach(x => { c[x.dataset.c] = x.dataset.c === "ativo" ? x.value === "1" : x.value; });
+      el.querySelectorAll("[data-c]").forEach(x => { c[x.dataset.c] = x.dataset.c === "ativo" ? x.value === "1" : x.type === "checkbox" ? x.checked : x.value; });
       c.obrasSel = [...el.querySelectorAll("[data-obra]:checked")].map(x => x.dataset.obra);
     });
   };
@@ -2316,7 +2320,8 @@ async function roboWhatsapp() {
       b.set(doc(C.db, "robo_config", "geral"), { ativo: $("robo-ativo").value === "1", diasSemana: [...document.querySelectorAll("[data-dia]:checked")].map(x => +x.dataset.dia), feriados, atualizadoEm: serverTimestamp(), atualizadoPor: uid() }, { merge: true });
       for (const c of contatos) {
         b.set(doc(C.db, "robo_contatos", c.id), { nome: c.nome.trim(), telefone: c.id, papel: c.papel, formato: c.formato || "audio", ativo: c.ativo !== false, uid: c.uid || null,
-          obras: c.papel === "gestor" ? [] : c.obrasSel, obrasGestor: c.papel === "encarregado" ? [] : (c.papel === "gestor" ? c.obrasSel : []), atualizadoEm: serverTimestamp(), atualizadoPor: uid() }, { merge: true });
+          obras: c.papel === "gestor" ? [] : c.obrasSel, obrasGestor: c.papel === "encarregado" ? [] : (c.papel === "gestor" ? c.obrasSel : []), atualizadoEm: serverTimestamp(), atualizadoPor: uid(),
+          ...((c.novo || c.reenviar) && c.ativo !== false ? { boasVindasPedidoEm: new Date().toISOString(), boasVindasErro: null } : {}) }, { merge: true });
         if (c.desconhecido) b.delete(doc(C.db, "robo_desconhecidos", c.desconhecido));
       }
       await b.commit();

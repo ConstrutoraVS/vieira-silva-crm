@@ -1,6 +1,6 @@
 # Robô de RDO pelo WhatsApp
 
-O encarregado conversa por áudio com o número do robô, **(81) 99503-0502**, e o RDO do dia já cai no CRM (`obras/<obra>/rdos/<data>`) como **Enviado**, aguardando aprovação.
+O encarregado conversa por áudio com o **Vini**, o assistente virtual no número **(81) 99503-0502**, e o RDO do dia já cai no CRM (`obras/<obra>/rdos/<data>`) como **Enviado**, aguardando aprovação.
 
 ## Como funciona
 
@@ -91,8 +91,10 @@ São as mensagens que o robô manda quando a pessoa não falou com ele nas últi
 
 | Nome | Texto | Botões (resposta rápida) |
 |---|---|---|
-| `rdo_chamado` | Olá, {{1}}! Está na hora do RDO de hoje da obra {{2}}. Toque em Começar ou responda esta mensagem, pode ser por áudio. | Começar |
-| `rdo_lembrete` | {{1}}, ainda falta o RDO de hoje da obra {{2}}. Toque em Começar ou responda esta mensagem, pode ser por áudio. | Começar |
+| `rdo_boas_vindas` | Olá, {{1}}! Eu sou o Vini, assistente virtual da Construtora Vieira & Silva. A partir de agora sou eu que vou te ajudar com o Diário de Obra da {{2}}. Todo dia, às 15h, eu te chamo aqui e você me conta como foi o dia. Pode ser por áudio, do seu jeito. Salve este número como "Vini - Vieira & Silva". Para começar, toque no botão abaixo. | Oi, Vini! |
+| `rdo_boas_vindas_gestor` | Olá, {{1}}! Eu sou o Vini, assistente virtual da Construtora Vieira & Silva. Vou te mandar aqui os Diários de Obra para aprovar e, às 17h, o resumo do dia das obras. Salve este número como "Vini - Vieira & Silva". Para começar, toque no botão abaixo. | Oi, Vini! |
+| `rdo_chamado` | Olá, {{1}}! Aqui é o Vini. Está na hora do diário de obra de hoje da {{2}}. Toque em Começar ou responda esta mensagem, pode ser por áudio. | Começar |
+| `rdo_lembrete` | {{1}}, aqui é o Vini. Ainda falta o diário de obra de hoje da {{2}}. Toque em Começar ou responda esta mensagem, pode ser por áudio. | Começar |
 | `rdo_pronto` | RDO da obra {{1}} de {{2}} pronto, enviado por {{3}}. {{4}} | Ver RDO · Aprovar · Corrigir |
 | `rdo_pendentes` | Ainda sem RDO hoje ({{1}}): {{2}}. | — |
 | `resumo_pronto` | Resumo do dia {{1}}: {{2}} de {{3}} obras mandaram RDO. Toque em Ver resumo para ver urgências e materiais. | Ver resumo |
