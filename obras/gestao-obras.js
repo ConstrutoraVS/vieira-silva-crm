@@ -372,7 +372,7 @@ function cardObra(o) {
   const destino = S.modoHub === "rdo" && !o.legado ? "/rdo" : "";
   const p = papelNaObra(o, uid(), C.perfil());
   return `<a class="obra-card ${o.demo ? "go-card-demo" : ""}" href="#acompanhamento/${encodeURIComponent(o.id)}${destino}">
-    <div class="obra-card-top">${o.demo ? '<span class="go-demo">DEMO</span>' : ""}${!o.legado && !(o.blocos || []).some(b => b.pagina) ? '<span class="go-aguard-chip">Aguardando mapa</span>' : ""}<span class="go-sit s-${o.situacao}">${esc(SITUACOES_OBRA[o.situacao] || "")}</span></div>
+    <div class="obra-card-top">${o.demo ? '<span class="go-demo">DEMO</span>' : ""}<span class="go-sit s-${o.situacao}">${esc(SITUACOES_OBRA[o.situacao] || "")}</span></div>
     <div class="obra-nome">${esc(o.nome)}</div>
     <div class="obra-end">${esc(o.endereco || "")}</div>
     <dl class="obra-meta">
@@ -2494,7 +2494,6 @@ function injetarCss() {
 .go-muted{color:#8A94A6;font-size:12px}
 .go-dica{font-size:11.5px;color:#7A8597;line-height:1.45;margin-top:6px}
 .go-subsec{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--vs-blue);margin-top:8px;padding-top:10px;border-top:1px solid #f0efea}
-.go-aguard-chip{font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;background:#E6F0FB;color:#0E4F99;margin-right:6px}
 .go-aguard{max-width:760px;margin:0 auto}
 .go-aguard-meta{margin-top:18px;grid-template-columns:150px 1fr;text-align:left}
 .go-erro{color:#B42318;font-size:12.5px;line-height:1.5;min-height:1px}
