@@ -156,7 +156,7 @@
     "components": [
       {
         "type": "BODY",
-        "text": "Situação dos diários de obra de {{1}}: ainda sem registro em {{2}}.",
+        "text": "Situação dos diários de obra de {{1}}: ainda sem registro em {{2}}. Confira com os encarregados.",
         "example": {
           "body_text": [
             [
