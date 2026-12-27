@@ -1,3 +1,5 @@
+import { limpo } from "./util.js";
+
 // O que o RDO precisa ter e como o robô pergunta cada coisa.
 // A ordem aqui é a ordem das perguntas.
 
@@ -22,7 +24,7 @@ export function respondidos(campos = {}, qtdFotos = 0) {
     atividades: !!r.atividades || (campos.atividades || []).length > 0,
     fotos: qtdFotos > 0 || !!r.fotos,
     materiais: !!r.materiais || (campos.materiais || []).length > 0,
-    amanha: !!r.amanha || !!(campos.amanha || "").trim()
+    amanha: !!r.amanha || !!limpo(campos.amanha)
   };
 }
 

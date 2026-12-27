@@ -1,5 +1,5 @@
 // Monta o RDO no mesmo formato do CRM (obras/<obra>/rdos/<data>) e os textos que vão pelo WhatsApp.
-import { CLIMA, fmtData, plural } from "./util.js";
+import { CLIMA, fmtData, plural, limpo } from "./util.js";
 import { faltando, NOMES_ITENS } from "./perguntas.js";
 
 export const ROBO_UID = "robo-whatsapp";
@@ -11,16 +11,16 @@ const condicao = (m, t) => ([m, t].includes("Impraticável") ? "impraticavel" : 
 export function conteudoRdo(campos = {}, fotos = []) {
   const manha = climaValido(campos.climaManha), tarde = climaValido(campos.climaTarde);
   return {
-    clima: { manha, tarde, noite: "", condicao: condicao(manha, tarde), impacto: (campos.impactoClima || "").trim(), horasParadas: Number(campos.horasParadas) || 0 },
+    clima: { manha, tarde, noite: "", condicao: condicao(manha, tarde), impacto: limpo(campos.impactoClima), horasParadas: Number(campos.horasParadas) || 0 },
     maoDeObra: (campos.efetivo || []).filter(e => Number(e.qtd) > 0).map(e => ({ funcao: String(e.funcao || "Não informado").trim(), empresa: String(e.empresa || "").trim(), qtd: Math.round(Number(e.qtd)) })),
     atividades: (campos.atividades || []).filter(a => String(a.descricao || "").trim()).map(a => ({
-      itemId: null, codigo: "", descricao: [a.descricao, a.local].filter(Boolean).join(" — ").trim(), unidade: "", qtd: null, percentual: null, obs: String(a.obs || "").trim()
+      itemId: null, codigo: "", descricao: [a.descricao, limpo(a.local)].filter(Boolean).join(" — ").trim(), unidade: "", qtd: null, percentual: null, obs: limpo(a.obs)
     })),
     materiais: (campos.materiais || []).filter(m => String(m.item || "").trim()).map(m => ({ item: String(m.item).trim(), quantidade: String(m.quantidade || "").trim(), urgente: !!m.urgente })),
-    amanha: String(campos.amanha || "").trim(),
-    ocorrencias: String(campos.ocorrencias || "").trim(),
-    impedimentos: String(campos.impedimentos || "").trim(),
-    observacoes: String(campos.observacoes || "").trim(),
+    amanha: limpo(campos.amanha),
+    ocorrencias: limpo(campos.ocorrencias),
+    impedimentos: limpo(campos.impedimentos),
+    observacoes: limpo(campos.observacoes),
     fotos: fotos.map(f => ({ id: f.id, nome: f.nome, tipo: f.tipo || "image/jpeg", tamanho: f.tamanho || 0, thumb: f.thumb || null, legenda: f.legenda || "" }))
   };
 }

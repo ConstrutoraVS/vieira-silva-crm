@@ -35,3 +35,10 @@ export const paramModelo = (s, max = 200) => String(s ?? "").replace(/[\n\t]+/g,
 export const CLIMA = ["Bom", "Nublado", "Chuva fraca", "Chuva forte", "Impraticável"];
 
 export const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+/** Texto que a IA às vezes escreve no lugar de deixar vazio ("Não informado", "Nenhuma ocorrência informada."). */
+export const semInfo = t => {
+  const x = semAcento(String(t || "")).replace(/[.!]+$/, "").trim();
+  return !x || /^(nao (foi )?informad|nenhum(a)? (informac|ocorrenc|impediment|observac|pedido|material)|sem informac|nada informad|n\/a$|-$)/.test(x);
+};
+export const limpo = t => (semInfo(t) ? "" : String(t).trim());

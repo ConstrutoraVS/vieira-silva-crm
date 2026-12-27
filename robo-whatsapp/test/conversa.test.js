@@ -264,3 +264,14 @@ test("quem é encarregado e gestor: 'diário' ou áudio abre o diário; 'oi' e '
   assert.match(wa.para(BIA).at(-1).texto, /tempo/);
   assert.equal((await db.dia("2026-12-28", "ita")).mensagens.filter(m => !m.deRobo).length, 1);
 });
+
+test("texto de enchimento da IA não conta como resposta", async () => {
+  const { semInfo } = await import("../src/util.js");
+  const { respondidos } = await import("../src/perguntas.js");
+  for (const t of ["Nenhuma informação informada sobre o que é necessário para amanhã.", "Não informado", "Nenhuma ocorrência informada.", ""]) assert.ok(semInfo(t), t);
+  assert.ok(!semInfo("Precisa de areia amanhã"));
+  assert.equal(respondidos({ amanha: "Nenhuma informação informada sobre o que é necessário para amanhã." }, 0).amanha, false);
+  const r = conteudoRdo({ atividades: [{ descricao: "Pintura de três salas", local: "Não informado" }], ocorrencias: "Nenhuma ocorrência informada." }, []);
+  assert.equal(r.atividades[0].descricao, "Pintura de três salas");
+  assert.equal(r.ocorrencias, "");
+});

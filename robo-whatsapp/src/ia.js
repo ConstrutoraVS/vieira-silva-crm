@@ -34,6 +34,7 @@ const CAMPOS_SCHEMA = {
 const SISTEMA_EXTRAIR = `Você monta o Relatório Diário de Obra (RDO) da Construtora Vieira & Silva, em Recife, a partir das mensagens que o encarregado da obra mandou hoje pelo WhatsApp (muitas são áudios transcritos automaticamente, com erros de transcrição e fala informal).
 Regras:
 - Use só o que está nas mensagens. Não invente quantidades, funções, serviços nem materiais.
+- Quando uma informação não foi dita, deixe o campo vazio (""). Nunca escreva "não informado", "nenhuma informação" ou parecido. Marque em respondidos só o que o encarregado de fato respondeu, inclusive quando respondeu "nada" ou "não".
 - Quando uma informação aparece mais de uma vez, vale a mais recente.
 - Clima: "sol", "tempo bom", "limpo" = Bom; "nublado", "fechado" = Nublado; "garoa", "chuvisco", "chuva fraca" = Chuva fraca; "chuva forte", "temporal", "parou tudo por chuva" = Chuva forte; se não deu pra trabalhar por causa do tempo = Impraticável. Se disse um tempo só para o dia todo, use para manhã e tarde.
 - Material é urgente se o encarregado disse urgente, que acabou, ou que o serviço vai parar sem ele.
