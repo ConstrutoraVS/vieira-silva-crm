@@ -252,3 +252,15 @@ test("boas-vindas do Vini: encarregado com a lista de obras, gestor sem obra; bo
   assert.match(ultimaFala(wa, ZE), /Oi, Zé! Tudo certo/);
   assert.equal(await db.dia("2026-12-28", "ita"), null);   // o "oi" não entra no diário
 });
+
+test("quem é encarregado e gestor: 'diário' ou áudio abre o diário; 'oi' e 'resumo' ficam com o gestor", async () => {
+  const BIA = "5581966660006";
+  const { wa, fala, db } = mundo("2026-12-28T16:30:00", { contatos: [{ id: BIA, nome: "Bia", papel: "ambos", obras: ["ita"], ativo: true, formato: "texto" }] });
+  await fala(BIA, "texto", { texto: "oi" });
+  assert.match(wa.para(BIA).at(-1).texto, /mande \*diário\*/);
+  await fala(BIA, "texto", { texto: "diário" });
+  assert.match(wa.para(BIA).at(-1).texto, /Aqui é o Vini.*Quantas pessoas/);
+  await fala(BIA, "audio", { midiaId: "audio:3 pedreiros" });
+  assert.match(wa.para(BIA).at(-1).texto, /tempo/);
+  assert.equal((await db.dia("2026-12-28", "ita")).mensagens.filter(m => !m.deRobo).length, 1);
+});

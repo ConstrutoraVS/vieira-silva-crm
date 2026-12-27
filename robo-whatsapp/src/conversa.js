@@ -72,8 +72,16 @@ export async function processarMensagem(msg, deps) {
   if (payload.startsWith("e:") && ehEncarregado(contato)) return mensagemEncarregado(msg, contato, deps);
   if (contato.papel === "ambos") {
     const hoje = dataLocal(agora);
+    // Quem é encarregado e gestor ao mesmo tempo: foto, áudio e "diário"/"rdo" vão para o diário de obra;
+    // o resto (resumo, ok, perguntas) vai para o lado de gestor, a não ser que já esteja fazendo o diário hoje.
     const ativo = contato.obraAtiva?.data === hoje || (contato.escolhendoObra?.data === hoje);
-    return ativo || !ehGestor(contato) ? mensagemEncarregado(msg, contato, deps) : mensagemGestor(msg, contato, deps);
+    if (/^\s*(diario|rdo|fazer (o )?(diario|rdo)|comecar)\b/.test(semAcento(msg.texto)) && msg.tipo === "texto") {
+      const obras = await obrasDoEncarregado(contato, deps);
+      const obra = obras.length === 1 ? obras[0] : obras.find(o => o.id === contato.obraAtiva?.obraId);
+      return mensagemEncarregado(obra ? { ...msg, payload: `e:comecar:${obra.id}` } : msg, contato, deps);
+    }
+    const doDiario = ["imagem", "audio", "video", "documento"].includes(msg.tipo) && !g_corrigindo(contato, agora);
+    return ativo || doDiario ? mensagemEncarregado(msg, contato, deps) : mensagemGestor(msg, contato, deps);
   }
   return ehGestor(contato) ? mensagemGestor(msg, contato, deps) : mensagemEncarregado(msg, contato, deps);
 }
@@ -327,6 +335,7 @@ async function aprovar(g, obraId, data, deps) {
   await deps.wa.texto(dest(g), resp);
 }
 
+const g_corrigindo = (c, agora) => c.corrigindo && agora - new Date(c.corrigindo.em) < CORRECAO_VALIDA_MS;
 const ehOk = t => /^(ok|okay|blz|beleza|aprovad[oa]|aprova|aprovar|pode aprovar|sim|👍|✅)[\s!.]*$/i.test(String(t || "").trim());
 
 async function mensagemGestor(msg, g, deps) {
@@ -365,7 +374,7 @@ async function mensagemGestor(msg, g, deps) {
   if (ehOk(texto) && g.ultimoRdo && agora - new Date(g.ultimoRdo.em) < 12 * 3600e3) return aprovar(g, g.ultimoRdo.obraId, g.ultimoRdo.data, deps);
   if (/^\s*resumo\b/i.test(texto)) return enviarResumoTexto(g, hoje, deps);
   if (/^(oi|ola|opa|e ai|bom dia|boa tarde|boa noite|tudo bem)[\s!?.,]*$/.test(semAcento(texto))) {
-    await deps.wa.texto(dest(g), `Oi, ${primeiroNome(g.nome)}! Mande *resumo* para ver o dia, ou pergunte sobre os RDOs (ex.: "o que a Ita Vilela pediu essa semana?").`);
+    await deps.wa.texto(dest(g), `Oi, ${primeiroNome(g.nome)}! Aqui é o ${ASSISTENTE}. Mande *resumo* para ver o dia, ou pergunte sobre os diários (ex.: "o que a Ita Vilela pediu essa semana?").${ehEncarregado(g) ? " Para fazer o diário de obra de hoje, mande *diário* ou um áudio." : ""}`);
     return;
   }
 
