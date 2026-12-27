@@ -1,0 +1,199 @@
+[
+  {
+    "name": "rdo_boas_vindas",
+    "language": "pt_BR",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Olá, {{1}}! Eu sou o Vini, assistente virtual da Construtora Vieira & Silva. A partir de agora sou eu que vou te ajudar com o Diário de Obra da {{2}}.\n\nTodo dia, às 15h, eu te chamo aqui e você me conta como foi o dia. Pode ser por áudio, do seu jeito.\n\nSalve este número como \"Vini - Vieira & Silva\". Para começar, toque no botão abaixo.",
+        "example": {
+          "body_text": [
+            [
+              "Zé",
+              "Clínica Ita Vilela"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "QUICK_REPLY",
+            "text": "Oi, Vini!"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "rdo_boas_vindas_gestor",
+    "language": "pt_BR",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Olá, {{1}}! Eu sou o Vini, assistente virtual da Construtora Vieira & Silva. Vou te mandar aqui os Diários de Obra para aprovar e, às 17h, o resumo do dia das obras.\n\nSalve este número como \"Vini - Vieira & Silva\". Para começar, toque no botão abaixo.",
+        "example": {
+          "body_text": [
+            [
+              "Gustavo"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "QUICK_REPLY",
+            "text": "Oi, Vini!"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "rdo_chamado",
+    "language": "pt_BR",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Olá, {{1}}! Aqui é o Vini. Está na hora do diário de obra de hoje da {{2}}. Toque em Começar ou responda esta mensagem, pode ser por áudio.",
+        "example": {
+          "body_text": [
+            [
+              "Zé",
+              "Clínica Ita Vilela"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "QUICK_REPLY",
+            "text": "Começar"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "rdo_lembrete",
+    "language": "pt_BR",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Oi, {{1}}, aqui é o Vini. Ainda falta o diário de obra de hoje da {{2}}. Toque em Começar ou responda esta mensagem, pode ser por áudio.",
+        "example": {
+          "body_text": [
+            [
+              "Zé",
+              "Clínica Ita Vilela"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "QUICK_REPLY",
+            "text": "Começar"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "rdo_pronto",
+    "language": "pt_BR",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Diário de obra da {{1}} de {{2}} pronto, enviado por {{3}}: {{4}}. Toque abaixo para ver, aprovar ou corrigir.",
+        "example": {
+          "body_text": [
+            [
+              "Clínica Ita Vilela",
+              "28/12/2026",
+              "Zé (WhatsApp)",
+              "8 pessoas · tempo Bom/Nublado · 3 atividades · 5 fotos"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "QUICK_REPLY",
+            "text": "Ver RDO"
+          },
+          {
+            "type": "QUICK_REPLY",
+            "text": "Aprovar"
+          },
+          {
+            "type": "QUICK_REPLY",
+            "text": "Corrigir"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "rdo_pendentes",
+    "language": "pt_BR",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Ainda sem diário de obra hoje ({{1}}): {{2}}. Vale ligar para cobrar.",
+        "example": {
+          "body_text": [
+            [
+              "28/12/2026",
+              "Clínica Ita Vilela (Zé)"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "resumo_pronto",
+    "language": "pt_BR",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Resumo do dia {{1}}: {{2}} de {{3}} obras mandaram o diário de obra. Toque em Ver resumo para ver urgências e materiais.",
+        "example": {
+          "body_text": [
+            [
+              "28/12/2026",
+              "3",
+              "4"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "QUICK_REPLY",
+            "text": "Ver resumo"
+          }
+        ]
+      }
+    ]
+  }
+]
