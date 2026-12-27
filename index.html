@@ -119,7 +119,8 @@
   const MODULOS = {
     comercial:      { pronto: true,  tela: 'main-app',  perfis: ['admin','operador'] },
     rdo:            { pronto: true,  tela: 'obras-app', perfis: ['admin','operador','visualizador'] },
-    acompanhamento: { pronto: true,  tela: 'obras-app', perfis: ['admin','operador','visualizador'] }
+    // emBreve: aparece como "Em desenvolvimento"; só o admin entra pelo card (o RDO usa as mesmas telas de obra)
+    acompanhamento: { pronto: true,  emBreve: true, tela: 'obras-app', perfis: ['admin','operador','visualizador'] }
   };
   const podeEntrar = m => m && m.pronto && (!m.perfis || m.perfis.includes(currentUserRole));
 
@@ -146,8 +147,14 @@
       const m = MODULOS[c.dataset.modulo];
       if (!m || !m.pronto) return;
       const ok = podeEntrar(m);
-      c.classList.toggle('soon', !ok);
       const st = c.querySelector('.hub-status');
+      if (m.emBreve) {
+        c.classList.toggle('soon', currentUserRole !== 'admin');
+        st.className = 'hub-status soon';
+        st.textContent = currentUserRole === 'admin' ? 'Em desenvolvimento · admin' : 'Em desenvolvimento';
+        return;
+      }
+      c.classList.toggle('soon', !ok);
       st.className = 'hub-status ' + (ok ? 'on' : 'soon');
       st.textContent = ok ? '● Disponível' : 'Sem acesso';
     });
@@ -157,6 +164,7 @@
     const m = MODULOS[nome];
     if (!m) return;
     if (!m.pronto) { showToast('Módulo em desenvolvimento — disponível em breve'); return; }
+    if (m.emBreve && currentUserRole !== 'admin') { showToast('Módulo em desenvolvimento — disponível em breve'); return; }
     if (!podeEntrar(m)) { showToast('Seu perfil não tem acesso a este módulo'); return; }
     location.hash = nome;
   };
@@ -2052,7 +2060,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
         <div class="hub-icon">🏗️</div>
         <div class="hub-name">Gestão e Acompanhamento de Obras</div>
         <div class="hub-desc">Cadastro das obras e equipes, etapas e tarefas (EAP), produção, painel de avanço e mapa de andamento por ambiente.</div>
-        <div class="hub-foot"><span class="hub-status on">● Disponível</span><span class="hub-go">Entrar →</span></div>
+        <div class="hub-foot"><span class="hub-status soon">Em desenvolvimento</span><span class="hub-go">Entrar →</span></div>
       </button>
     </div>
   </div>
