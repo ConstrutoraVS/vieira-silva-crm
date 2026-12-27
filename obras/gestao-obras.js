@@ -359,7 +359,7 @@ function renderListaObras() {
   const sub = S.modoHub === "rdo" ? "Escolha a obra para registrar ou aprovar o RDO." : "Escolha a obra para ver o painel, as tarefas, os RDOs e o mapa.";
   el.innerHTML = `
     <div class="obras-intro go-intro"><div><h2>${titulo}</h2><p>${sub}</p></div>
-      ${admin ? `<div class="go-acoes"><button class="btn-export" onclick="GO.roboWhatsapp()">🤖 Robô do WhatsApp</button><button class="btn-export" onclick="GO.criarDemo()">🧪 Criar obra de demonstração</button><button class="btn-new" onclick="GO.novaObra()">+ Nova obra</button></div>` : ""}
+      ${admin ? `<div class="go-acoes">${S.modoHub === "rdo" ? `<button class="btn-export" onclick="GO.roboWhatsapp()">🤖 Robô do WhatsApp</button>` : ""}<button class="btn-export" onclick="GO.criarDemo()">🧪 Criar obra de demonstração</button><button class="btn-new" onclick="GO.novaObra()">+ Nova obra</button></div>` : ""}
     </div>
     ${admin && legadas.length ? `<div class="migr-banner"><div><b>Cadastrar ${legadas.length === 1 ? "a obra" : "as obras"} do sistema anterior</b>
       <span>${esc(legadas.map(o => o.nome).join(", "))} ainda ${legadas.length === 1 ? "está" : "estão"} só no arquivo obras.json. Ao cadastrar, nada do mapa é apagado — você define quem acessa e libera Painel, Tarefas e RDO.</span></div>

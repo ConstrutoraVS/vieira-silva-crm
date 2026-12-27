@@ -28,7 +28,7 @@ Outros detalhes:
 
 ## Cadastro (no CRM)
 
-Em **Gestão de Obras → 🤖 Robô do WhatsApp** (somente admin):
+No módulo **RDO → 🤖 Robô do WhatsApp** (somente admin):
 - **Contatos:** nome, WhatsApp, papel (encarregado, gestor ou os dois), obras, e se o robô fala com a pessoa em áudio, texto ou os dois.
 - **Funcionamento:** liga e desliga o robô, escolhe os dias da semana em que ele chama e lista os feriados.
 
