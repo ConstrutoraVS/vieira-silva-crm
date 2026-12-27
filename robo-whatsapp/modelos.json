@@ -55,34 +55,6 @@
     ]
   },
   {
-    "name": "rdo_chamado",
-    "language": "pt_BR",
-    "category": "UTILITY",
-    "components": [
-      {
-        "type": "BODY",
-        "text": "Olá, {{1}}! Aqui é o Vini. Está na hora do diário de obra de hoje da {{2}}. Toque em Começar ou responda esta mensagem, pode ser por áudio.",
-        "example": {
-          "body_text": [
-            [
-              "Zé",
-              "Clínica Ita Vilela"
-            ]
-          ]
-        }
-      },
-      {
-        "type": "BUTTONS",
-        "buttons": [
-          {
-            "type": "QUICK_REPLY",
-            "text": "Começar"
-          }
-        ]
-      }
-    ]
-  },
-  {
     "name": "rdo_lembrete",
     "language": "pt_BR",
     "category": "UTILITY",
@@ -149,13 +121,42 @@
     ]
   },
   {
-    "name": "rdo_pendentes",
+    "name": "rdo_registro_diario",
     "language": "pt_BR",
     "category": "UTILITY",
     "components": [
       {
         "type": "BODY",
-        "text": "Ainda sem diário de obra hoje ({{1}}): {{2}}. Vale ligar para cobrar.",
+        "text": "Olá, {{1}}. O diário de obra da {{2}} de {{3}} está aberto para registro. Toque em Começar para responder às perguntas do dia.",
+        "example": {
+          "body_text": [
+            [
+              "Zé",
+              "Clínica Ita Vilela",
+              "28/12/2026"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "QUICK_REPLY",
+            "text": "Começar"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "rdo_registros_pendentes",
+    "language": "pt_BR",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Situação dos diários de obra de {{1}}: ainda sem registro em {{2}}.",
         "example": {
           "body_text": [
             [
@@ -168,13 +169,13 @@
     ]
   },
   {
-    "name": "resumo_pronto",
+    "name": "rdo_fechamento_dia",
     "language": "pt_BR",
     "category": "UTILITY",
     "components": [
       {
         "type": "BODY",
-        "text": "Resumo do dia {{1}}: {{2}} de {{3}} obras mandaram o diário de obra. Toque em Ver resumo para ver urgências e materiais.",
+        "text": "Fechamento dos diários de obra de {{1}}: {{2}} de {{3}} obras com registro. Toque em Ver resumo para os detalhes de efetivo, urgências e materiais.",
         "example": {
           "body_text": [
             [

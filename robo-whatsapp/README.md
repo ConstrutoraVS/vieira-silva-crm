@@ -93,11 +93,13 @@ São as mensagens que o robô manda quando a pessoa não falou com ele nas últi
 |---|---|---|
 | `rdo_boas_vindas` | Olá, {{1}}! Eu sou o Vini, assistente virtual da Construtora Vieira & Silva. A partir de agora sou eu que vou te ajudar com o Diário de Obra da {{2}}. Todo dia, às 15h, eu te chamo aqui e você me conta como foi o dia. Pode ser por áudio, do seu jeito. Salve este número como "Vini - Vieira & Silva". Para começar, toque no botão abaixo. | Oi, Vini! |
 | `rdo_boas_vindas_gestor` | Olá, {{1}}! Eu sou o Vini, assistente virtual da Construtora Vieira & Silva. Vou te mandar aqui os Diários de Obra para aprovar e, às 17h, o resumo do dia das obras. Salve este número como "Vini - Vieira & Silva". Para começar, toque no botão abaixo. | Oi, Vini! |
-| `rdo_chamado` | Olá, {{1}}! Aqui é o Vini. Está na hora do diário de obra de hoje da {{2}}. Toque em Começar ou responda esta mensagem, pode ser por áudio. | Começar |
+| `rdo_registro_diario` (antes `rdo_chamado`) | Olá, {{1}}! Aqui é o Vini. Está na hora do diário de obra de hoje da {{2}}. Toque em Começar ou responda esta mensagem, pode ser por áudio. | Começar |
 | `rdo_lembrete` | {{1}}, aqui é o Vini. Ainda falta o diário de obra de hoje da {{2}}. Toque em Começar ou responda esta mensagem, pode ser por áudio. | Começar |
 | `rdo_pronto` | RDO da obra {{1}} de {{2}} pronto, enviado por {{3}}. {{4}} | Ver RDO · Aprovar · Corrigir |
-| `rdo_pendentes` | Ainda sem RDO hoje ({{1}}): {{2}}. | — |
-| `resumo_pronto` | Resumo do dia {{1}}: {{2}} de {{3}} obras mandaram RDO. Toque em Ver resumo para ver urgências e materiais. | Ver resumo |
+| `rdo_registros_pendentes` (antes `rdo_pendentes`) | Ainda sem RDO hoje ({{1}}): {{2}}. | — |
+| `rdo_fechamento_dia` (antes `resumo_pronto`) | Resumo do dia {{1}}: {{2}} de {{3}} obras mandaram RDO. Toque em Ver resumo para ver urgências e materiais. | Ver resumo |
+
+O texto exato de cada modelo está em `modelos.json`; para cadastrar todos de uma vez: `WHATSAPP_TOKEN=... node scripts/criar-modelos.mjs`. Evite tom de convite ou promoção: a Meta classifica como Marketing, que custa várias vezes mais.
 
 Exemplos para a análise da Meta: {{1}} = Zé, {{2}} = Clínica Ita Vilela; para `rdo_pronto`, {{4}} = 8 pessoas · tempo Bom/Nublado · 3 atividades · 5 fotos.
 

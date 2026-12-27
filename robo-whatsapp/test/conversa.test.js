@@ -79,8 +79,8 @@ test("fluxo completo: chamado das 15h, perguntas por áudio, RDO enviado e aprov
   assert.equal(r.enviados, 2);
   const tpl = wa.para(ZE)[0];
   assert.equal(tpl.tipo, "modelo");
-  assert.equal(tpl.nome, "rdo_chamado");
-  assert.deepEqual(tpl.params, ["Zé", "Clínica Ita Vilela"]);
+  assert.equal(tpl.nome, "rdo_registro_diario");
+  assert.deepEqual(tpl.params, ["Zé", "Clínica Ita Vilela", "28/12/2026"]);
   assert.deepEqual(tpl.payloads, ["e:comecar:ita"]);
 
   await fala(ZE, "botao", { texto: "Começar", payload: "e:comecar:ita" });
@@ -194,7 +194,7 @@ test("16h: lembrete para quem não fez e lista para os gestores; 17h: resumo", a
   assert.equal(l.pendentes, 1);
   assert.equal(wa.para(ZE)[0].nome, "rdo_lembrete");
   assert.equal(wa.para(JOAO).length, 0);
-  assert.equal(wa.para(GUSTAVO)[0].nome, "rdo_pendentes");
+  assert.equal(wa.para(GUSTAVO)[0].nome, "rdo_registros_pendentes");
   assert.match(wa.para(GUSTAVO)[0].params[1], /Clínica Ita Vilela \(Zé Carlos\)/);
 
   rel.ir("2026-12-28T17:00:00"); wa.limpar();
@@ -206,7 +206,7 @@ test("16h: lembrete para quem não fez e lista para os gestores; 17h: resumo", a
   wa.limpar();
   const s = await resumo17h(deps);
   assert.deepEqual(s, { obras: 2, com: 1 });
-  assert.equal(wa.para(GUSTAVO)[0].nome, "resumo_pronto");     // janela fechada → modelo com botão
+  assert.equal(wa.para(GUSTAVO)[0].nome, "rdo_fechamento_dia");     // janela fechada → modelo com botão
   assert.equal(wa.para(CHEFE)[0].tipo, "texto");               // janela aberta → texto completo
   await fala(GUSTAVO, "botao", { payload: "g:resumo:2026-12-28", texto: "Ver resumo" });
   assert.match(wa.para(GUSTAVO).at(-1).texto, /Resumo do dia 28\/12\/2026/);

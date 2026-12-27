@@ -12,7 +12,8 @@ const REPETIR_APOS_MS = 45e3;             // não repete a mesma pergunta em men
 const CORRECAO_VALIDA_MS = 2 * 3600e3;
 
 export const MODELOS = {
-  chamado: "rdo_chamado", lembrete: "rdo_lembrete", pronto: "rdo_pronto", pendentes: "rdo_pendentes", resumo: "resumo_pronto",
+  // Textos de serviço (registro do diário), para a Meta classificar como Utilidade, que é bem mais barato que Marketing.
+  chamado: "rdo_registro_diario", lembrete: "rdo_lembrete", pronto: "rdo_pronto", pendentes: "rdo_registros_pendentes", resumo: "rdo_fechamento_dia",
   boasVindas: "rdo_boas_vindas", boasVindasGestor: "rdo_boas_vindas_gestor"
 };
 
@@ -427,7 +428,7 @@ export async function chamado15h(deps) {
     await deps.db.mudarDia(hoje, obra.id, d => ({ ...novoDia(contato, obra, d), modo: "coletando", chamadoEm: deps.agora().toISOString() }));
     try {
       if (janelaAberta(contato, deps.agora())) await avaliarDia(hoje, obra.id, contato, obra, deps, { comecar: true });
-      else await deps.wa.modelo(dest(contato), MODELOS.chamado, [paramModelo(primeiroNome(contato.nome) || "tudo bem", 40), paramModelo(obra.nome, 60)], [`e:comecar:${obra.id}`]);
+      else await deps.wa.modelo(dest(contato), MODELOS.chamado, [paramModelo(primeiroNome(contato.nome) || "encarregado", 40), paramModelo(obra.nome, 60), fmtData(hoje)], [`e:comecar:${obra.id}`]);
       n++;
     } catch (e) { deps.log?.("chamado falhou", contato.id, e.message); }
   }
