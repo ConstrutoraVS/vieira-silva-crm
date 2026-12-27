@@ -57,6 +57,7 @@ const tsData = ts => { const d = ts && (ts.toDate ? ts.toDate() : (ts instanceof
 const fmtDataHora = ts => { const d = tsData(ts) || (typeof ts === "string" ? new Date(ts) : null); return d && !isNaN(d) ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}` : "—"; };
 const NF = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 3 });
 const NF1 = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 export const fmtNum = n => (n == null || n === "" || isNaN(n)) ? "—" : NF.format(n);
 export const fmtPct = n => (n == null || isNaN(n)) ? "—" : NF1.format(n) + "%";
 export const arred = x => Math.round(Number(x) * 1e6) / 1e6;
@@ -628,26 +629,77 @@ function lerMembros(raiz) {
 }
 
 async function novaObra() {
-  abrirModal({ titulo: "Nova obra", corpo: formObraHtml(), rodape: `<button class="btn-cancel" onclick="GO.fecharModal()">Cancelar</button><button class="btn-save" id="ob-salvar">Cadastrar obra</button>` });
+  let pacote = null;   // pacote do orçamento carregado (cadastro automático)
+  const pkHtml = `<section class="go-sec" id="pk-box"><h3>🤖 Cadastro automático a partir do orçamento</h3>
+    <div class="go-dica" style="margin:0 0 8px">No chat, peça: <b>“monta o pacote da obra do orçamento NNN/AA”</b>. O Claude lê a proposta e o cronograma e gera o arquivo <b>pacote-obra-….json</b>. Escolha-o aqui: o formulário é preenchido e as etapas e tarefas nascem com quantidade, unidade, peso (valor orçado) e prazo — prontas para o RDO.</div>
+    <label class="btn-new go-upload">Escolher pacote (.json)<input type="file" id="pk-arq" accept=".json,application/json"></label><div id="pk-res"></div></section>`;
+  abrirModal({ titulo: "Nova obra", largura: "820px", corpo: pkHtml + formObraHtml(), rodape: `<button class="btn-cancel" onclick="GO.fecharModal()">Cancelar</button><button class="btn-save" id="ob-salvar">Cadastrar obra</button>` });
   $("ob-nome").addEventListener("input", () => { const pz = $("ob-pasta"); if (pz.dataset.auto === "1") pz.value = "CRM PROJETOS/" + $("ob-nome").value.trim(); });
   $("ob-pasta").addEventListener("input", () => { $("ob-pasta").dataset.auto = "0"; });
+  // término previsto sugerido pelas semanas do cronograma (enquanto a pessoa não digitar outro)
+  const sugerirFim = () => {
+    const sem = pacote && pacote.cronograma && Number(pacote.cronograma.semanas), ini = $("ob-ini").value, fim = $("ob-fim");
+    if (!sem || !ini || (fim.value && fim.dataset.auto !== "1")) return;
+    fim.value = fimDaSemana(ini, sem); fim.dataset.auto = "1";
+  };
+  $("ob-ini").addEventListener("change", sugerirFim);
+  $("ob-fim").addEventListener("input", () => { $("ob-fim").dataset.auto = "0"; });
+  $("pk-arq").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const box = $("pk-res"); pacote = null;
+    try {
+      const r = lerPacote(JSON.parse(await f.text()));
+      if (r.erro) throw new Error(r.erro);
+      const prev = validarImportacao(pacoteParaLinhas(r.pk, null), { existentes: [], usuarios: S.usuarios });
+      if (prev.erroGeral) throw new Error(prev.erroGeral);
+      const ruins = prev.linhas.filter(L => L.erros.length);
+      if (ruins.length) { box.innerHTML = `<div class="go-erro">${ruins.length} linha(s) do pacote com erro — peça ao Claude para gerar de novo:<br>${esc(ruins.slice(0, 5).map(L => `${L.cod || "linha " + L.n}: ${L.erros.join(" ")}`).join(" · "))}</div>`; return; }
+      pacote = r.pk;
+      const o = pacote.obra, set = (id, v) => { if (v != null && String(v).trim() !== "") $(id).value = String(v).trim(); };
+      set("ob-nome", o.nome); $("ob-nome").dispatchEvent(new Event("input")); set("ob-desc", o.descricao); set("ob-end", o.endereco); set("ob-escopo", o.escopo); set("ob-fora", o.foraEscopo);
+      if (Array.isArray(o.blocos) && o.blocos.length) $("ob-blocos").value = o.blocos.join(", ");
+      sugerirFim();
+      const n = t => prev.linhas.filter(L => L.tipo === t).length, valor = prev.linhas.reduce((m, L) => m + (L.tipo === "tarefa" ? (L.pesoN || 0) : 0), 0);
+      const cr = pacote.cronograma || {}, og = pacote.origem || {};
+      box.innerHTML = `<div class="go-ok-box" style="margin-top:8px">✔ <b>${esc(f.name)}</b> carregado${og.proposta ? ` · proposta ${esc(og.proposta)}` : ""}<br>${n("etapa")} etapa(s) · ${n("subetapa")} subetapa(s) · ${n("tarefa")} tarefa(s) · valor orçado ${BRL.format(valor)}${cr.semanas ? ` · ${cr.semanas} semana(s) de cronograma` : ""}<br>
+        ${Number(og.valorGlobal) > 0 && Math.abs(valor - Number(og.valorGlobal)) > 1 ? `<span style="color:var(--vs-red)">⚠ A soma das tarefas difere do valor global da proposta (${BRL.format(Number(og.valorGlobal))}). Confira antes de cadastrar.</span><br>` : ""}
+        ${cr.semanas ? ($("ob-ini").value ? "As datas das tarefas serão calculadas a partir do início previsto." : "<b>Preencha o início previsto</b> abaixo para as tarefas receberem datas (sem ele, entram sem prazo).") : "O pacote não traz cronograma: as tarefas entram sem prazo."}</div>`;
+    } catch (err) { box.innerHTML = `<div class="go-erro">${esc(err.message || String(err))}</div>`; }
+  };
   $("ob-salvar").onclick = async () => {
     const { d, erro } = lerFormObra();
     if (erro) { $("ob-err").textContent = erro; return; }
+    let linhasValidas = [];
+    if (pacote) {
+      const v = validarImportacao(pacoteParaLinhas(pacote, d.inicioPrev), { existentes: [], usuarios: S.usuarios });
+      if (v.erroGeral || v.linhas.some(L => L.erros.length)) { $("ob-err").textContent = "O pacote tem linhas com erro: " + (v.erroGeral || v.linhas.filter(L => L.erros.length).slice(0, 5).map(L => `${L.cod}: ${L.erros.join(" ")}`).join(" · ")); return; }
+      linhasValidas = v.linhas;
+    }
     $("ob-salvar").disabled = true;
     try {
       let id = slug(d.nome), n = 2;
       while ((await getDoc(doc(C.db, "obras", id))).exists()) id = `${slug(d.nome)}-${n++}`;
+      const og = (pacote && pacote.origem) || {};
+      const origem = pacote ? { origemOrcamento: { proposta: String(og.proposta || ""), cliente: String(og.cliente || ""), arquivo: String(og.arquivo || ""), data: String(og.data || ""), valorGlobal: Number(og.valorGlobal) || null } } : {};
       const b = writeBatch(C.db);
-      b.set(doc(C.db, "obras", id), { ...d, membros: {}, membrosUids: [], criadoEm: serverTimestamp(), criadoPor: uid(), atualizadoEm: serverTimestamp() });
-      regHist(b, id, { alvoTipo: "obra", alvoId: id, acao: "criar", resumo: "Obra cadastrada" });
+      b.set(doc(C.db, "obras", id), { ...d, ...origem, membros: {}, membrosUids: [], criadoEm: serverTimestamp(), criadoPor: uid(), atualizadoEm: serverTimestamp() });
+      regHist(b, id, { alvoTipo: "obra", alvoId: id, acao: "criar", resumo: pacote ? `Obra cadastrada a partir do orçamento ${og.proposta || ""}`.trim() : "Obra cadastrada" });
       await b.commit();
-      fecharModal(); toast("Obra cadastrada — defina a equipe");
+      let aviso = "";
+      if (pacote) {
+        const res = await gravarItens(id, linhasValidas, [], (f, proc, tot) => { $("pk-res").innerHTML = `<div class="go-bar"><span style="width:${proc / tot * 100}%"></span></div><div class="go-muted">${f} de ${tot} gravados…</div>`; });
+        const cr = pacote.cronograma;
+        if (cr && Array.isArray(cr.efetivo)) await setDoc(doc(C.db, "obras", id, "cfg", "cronograma-orcamento"), { semanas: Number(cr.semanas) || cr.efetivo.length, efetivoSemanal: cr.efetivo.map(Number), hhTotal: Number(cr.hhTotal) || null, horasPorSemana: Number(cr.horasPorSemana) || 44, inicioObra: d.inicioPrev || null, proposta: String(og.proposta || ""), criadoEm: serverTimestamp() }).catch(() => {});
+        const bh = writeBatch(C.db);
+        regHist(bh, id, { alvoTipo: "obra", alvoId: id, acao: "importar", resumo: `Pacote do orçamento ${og.proposta || ""}: ${res.feitos} item(ns) incluído(s)${res.falhas.length ? `, ${res.falhas.length} falha(s)` : ""}`.replace("  ", " ") });
+        await bh.commit().catch(() => {});
+        aviso = res.falhas.length ? ` — ${res.falhas.length} item(ns) falharam, use Tarefas › Importar` : ` com ${res.feitos} etapa(s)/tarefa(s)`;
+      }
+      fecharModal(); toast(`Obra cadastrada${aviso} — defina a equipe`);
       location.hash = `#acompanhamento/${id}/cadastro`;
     } catch (e) { $("ob-err").textContent = erroMsg(e); $("ob-salvar").disabled = false; }
   };
 }
-
 async function migrarLegadas() {
   const legadas = S.obras.filter(o => o.legado);
   abrirModal({
@@ -2068,14 +2120,14 @@ async function modeloPlanilha() {
   ws["!cols"] = [8, 9, 36, 10, 16, 14, 14, 11, 12, 8, 8, 36].map(w => ({ wch: w }));
   const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, "Tarefas"); X.writeFile(wb, "modelo-importacao-tarefas.xlsx");
 }
-async function executarImportacao(validas) {
-  const prog = $("imp-prog"), btn = $("imp-ok"); btn.disabled = true;
-  const obraId = S.obraId;
-  const ids = new Map(S.itens.map(i => [i.codigoKey || codigoKey(i.codigo), i.id]));
+/** Grava etapas/subetapas/tarefas já validadas numa obra (existente ou recém-criada). Usada pela planilha e pelo pacote do orçamento. */
+async function gravarItens(obraId, validas, existentes, aoProgresso = () => {}) {
+  const Ro = (...p) => doc(C.db, "obras", obraId, ...p);
+  const ids = new Map(existentes.map(i => [i.codigoKey || codigoKey(i.codigo), i.id]));
   const ordenadas = [...validas].sort((a, b) => ["etapa", "subetapa", "tarefa"].indexOf(a.tipo) - ["etapa", "subetapa", "tarefa"].indexOf(b.tipo) || a.n - b.n);
-  for (const L of ordenadas) ids.set(codigoKey(L.cod), doc(COL("itens")).id);
+  for (const L of ordenadas) ids.set(codigoKey(L.cod), doc(collection(C.db, "obras", obraId, "itens")).id);
   const ordemBase = new Map();
-  const proxOrdem = paiId => { const k = paiId || ""; if (!ordemBase.has(k)) ordemBase.set(k, S.itens.filter(i => (i.paiId || "") === k).reduce((m, i) => Math.max(m, i.ordem || 0), 0)); const v = ordemBase.get(k) + 1000; ordemBase.set(k, v); return v; };
+  const proxOrdem = paiId => { const k = paiId || ""; if (!ordemBase.has(k)) ordemBase.set(k, existentes.filter(i => (i.paiId || "") === k).reduce((m, i) => Math.max(m, i.ordem || 0), 0)); const v = ordemBase.get(k) + 1000; ordemBase.set(k, v); return v; };
   const linhasPorN = [...validas].sort((a, b) => a.n - b.n);
   const ordemDe = new Map(linhasPorN.map(L => [L.n, proxOrdem(L.paiCod ? ids.get(codigoKey(L.paiCod)) : null)]));
   let feitos = 0; const falhas = [];
@@ -2084,23 +2136,68 @@ async function executarImportacao(validas) {
     const b = writeBatch(C.db);
     for (const L of lote) {
       const id = ids.get(codigoKey(L.cod)), key = codigoKey(L.cod);
-      b.set(R("codigos", key), { itemId: id, codigo: L.cod });
+      b.set(Ro("codigos", key), { itemId: id, codigo: L.cod });
       const d = { tipo: L.tipo, codigo: L.cod, codigoKey: key, descricao: L.descricao, paiId: L.paiCod ? ids.get(codigoKey(L.paiCod)) : null, ordem: ordemDe.get(L.n),
         responsavelUid: L.respUid || null, responsavelNome: L.respUid ? nomeUsuario(L.respUid) : "", inicioPrev: L.inicioPrev, fimPrev: L.fimPrev, observacoes: L.obs, anexos: [],
         qtdExecutada: 0, criadoEm: serverTimestamp(), criadoPor: uid(), atualizadoEm: serverTimestamp(), atualizadoPor: uid(), importado: true };
       if (L.tipo === "tarefa") Object.assign(d, { modo: L.modo, percentual: 0, qtdPrevista: L.modo === "producao" ? L.qtdPrevista : null, unidade: L.modo === "producao" ? L.unidade : "", peso: L.pesoN, inicioReal: null, fimReal: null });
-      b.set(R("itens", id), d);
+      b.set(Ro("itens", id), d);
     }
     try { await b.commit(); feitos += lote.length; }
     catch (e) { falhas.push(...lote.map(L => `${L.cod}: ${erroMsg(e)}`)); }
-    prog.innerHTML = `<div class="go-bar"><span style="width:${(i + lote.length) / ordenadas.length * 100}%"></span></div><div class="go-muted">${feitos} de ${ordenadas.length} gravados…</div>`;
+    aoProgresso(feitos, i + lote.length, ordenadas.length);
   }
+  return { feitos, falhas, total: ordenadas.length };
+}
+async function executarImportacao(validas) {
+  const prog = $("imp-prog"), btn = $("imp-ok"); btn.disabled = true;
+  const obraId = S.obraId;
+  const { feitos, falhas } = await gravarItens(obraId, validas, S.itens, (f, proc, tot) => {
+    prog.innerHTML = `<div class="go-bar"><span style="width:${proc / tot * 100}%"></span></div><div class="go-muted">${f} de ${tot} gravados…</div>`;
+  });
   const b = writeBatch(C.db);
   regHist(b, obraId, { alvoTipo: "obra", alvoId: obraId, acao: "importar", resumo: `Importação de planilha: ${feitos} item(ns) incluído(s)${falhas.length ? `, ${falhas.length} falha(s)` : ""}` });
   await b.commit().catch(() => {});
   prog.innerHTML = falhas.length ? `<div class="go-erro">${feitos} gravados; ${falhas.length} falharam (o código pode ter sido criado por outra pessoa durante a importação):<br>${esc(falhas.slice(0, 20).join(" · "))}</div>`
     : `<div class="go-ok-box">✔ ${feitos} item(ns) importado(s).</div>`;
   toast(`${feitos} item(ns) importado(s)`);
+}
+
+// ---------------------------------------------------------------------
+// Pacote da obra (gerado pelo Claude a partir do orçamento) — cadastro automático
+// ---------------------------------------------------------------------
+export const CAB_IMPORT = ["Código", "Tipo", "Descrição", "Código pai", "Responsável", "Início previsto", "Término previsto", "Modo", "Qtd. prevista", "Unidade", "Peso", "Observações"];
+const UND_CRM = { m2: "m²", m3: "m³", und: "un", un: "un", vb: "vb", mes: "mês", "mês": "mês", h: "h", hh: "h", kg: "kg", t: "t", m: "m", l: "L", pt: "pt", cj: "cj", "pç": "pç", pc: "pç" };
+export const undCrm = u => { const k = String(u ?? "").trim().toLowerCase(); return UND_CRM[k] || String(u ?? "").trim(); };
+/** A semana 1 começa na data de início da obra; o fim de cada semana é o sábado (jornada de 44 h). */
+export const inicioDaSemana = (inicioObra, sem) => somaDias(inicioObra, (sem - 1) * 7);
+export const fimDaSemana = (inicioObra, sem) => somaDias(inicioObra, (sem - 1) * 7 + 5);
+const MAX_TAREFAS_PACOTE = 2000;
+/** Confere o formato do arquivo do pacote. Puro — testado separadamente. */
+export function lerPacote(pk) {
+  if (!pk || typeof pk !== "object" || pk.formato !== "vs-pacote-obra") return { erro: "Este arquivo não é um pacote de obra (formato esperado: vs-pacote-obra)." };
+  if (pk.versao !== 1) return { erro: `Versão ${pk.versao} do pacote não é suportada por esta versão do CRM.` };
+  if (!pk.obra || typeof pk.obra.nome !== "string" || !pk.obra.nome.trim()) return { erro: "O pacote não tem o nome da obra." };
+  if (!Array.isArray(pk.tarefas) || !pk.tarefas.length) return { erro: "O pacote não tem etapas/tarefas." };
+  if (pk.tarefas.length > MAX_TAREFAS_PACOTE) return { erro: `O pacote tem mais de ${MAX_TAREFAS_PACOTE} linhas.` };
+  if (pk.tarefas.some(t => !t || t.codigo == null || String(t.codigo).trim() === "" || !String(t.descricao ?? "").trim())) return { erro: "Há linhas do pacote sem código ou sem descrição." };
+  return { pk };
+}
+/** Converte o pacote nas linhas do importador de planilha (mesmas validações). Sem início da obra, as tarefas ficam sem datas. */
+export function pacoteParaLinhas(pk, inicioObra = null) {
+  const linhas = [CAB_IMPORT];
+  for (const t of pk.tarefas) {
+    const tipo = ["etapa", "subetapa", "tarefa"].includes(t.tipo) ? t.tipo : "tarefa";
+    const si = Number(t.semIni), sf = t.semFim == null ? si : Number(t.semFim);
+    const datado = tipo === "tarefa" && inicioObra && si >= 1 && sf >= si;
+    const quant = Number(t.quant), prod = tipo === "tarefa" && quant > 0 && String(t.und ?? "").trim() !== "";
+    const valor = Number(t.valor);
+    const obs = [t.obs, t.hh > 0 ? `Previsto no orçamento: ${NF.format(Number(t.hh))} Hh` : ""].filter(Boolean).join(" · ");
+    linhas.push([String(t.codigo).trim(), TIPOS[tipo], String(t.descricao).trim(), t.pai ? String(t.pai).trim() : "", "",
+      datado ? inicioDaSemana(inicioObra, si) : "", datado ? fimDaSemana(inicioObra, sf) : "",
+      tipo !== "tarefa" ? "" : prod ? "Produção" : "Percentual", prod ? quant : "", prod ? undCrm(t.und) : "", tipo === "tarefa" && valor > 0 ? Math.round(valor * 100) / 100 : "", obs]);
+  }
+  return linhas;
 }
 
 // ---------------------------------------------------------------------
