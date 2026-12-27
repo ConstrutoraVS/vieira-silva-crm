@@ -5,8 +5,9 @@ rules_version = '2';
 // Publicar em: Console do Firebase › Firestore Database › Regras.
 // ATENÇÃO: este arquivo substitui as regras inteiras do banco. Ele já
 // inclui o módulo Comercial (propostas, clientes, compradores, alertas,
-// usuarios), o mapa de andamento (obras/*/el, cfg) e o módulo de
-// Gestão de Obras (itens, códigos, lançamentos, RDOs, arquivos, histórico).
+// usuarios), o mapa de andamento (obras/*/el, cfg), o módulo de
+// Gestão de Obras (itens, códigos, lançamentos, RDOs, arquivos, histórico)
+// e o cadastro do robô do WhatsApp (robo_*).
 //
 // Perfis globais (usuarios/<uid>.role): admin · operador · visualizador
 // Papel por obra (obras/<obra>.membros[uid]): gestor · colaborador · consulta
@@ -56,6 +57,16 @@ service cloud.firestore {
 
     // =================== MÓDULO COMERCIAL (inalterado na prática) ===================
     match /propostas/{id}   { allow read, write: if comercial(); }
+
+    // ---------- Robô do WhatsApp ----------
+    // O robô grava pelo servidor (Cloud Functions, que não passa por estas regras).
+    // No CRM, só o admin vê e cadastra contatos e horários.
+    match /robo_config/{id}        { allow read, write: if isAdmin(); }
+    match /robo_contatos/{id}      { allow read, write: if isAdmin(); }
+    match /robo_desconhecidos/{id} { allow read, delete: if isAdmin(); }
+    match /robo_dias/{id}          { allow read: if isAdmin(); }
+    match /robo_entrada/{id}       { allow read: if isAdmin(); }
+    match /robo_audios/{id}        { allow read: if false; }
     match /clientes/{id}    { allow read, write: if comercial(); }
     match /compradores/{id} { allow read, write: if comercial(); }
     match /alertas/{id}     { allow read, write: if comercial(); }

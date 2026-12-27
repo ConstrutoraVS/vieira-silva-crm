@@ -5,6 +5,7 @@ CRM da Empresa Vieira e Silva
 - **Gestão Comercial** — `index.html` (propostas, clientes, serviços, NFs, alertas).
 - **Gestão e Acompanhamento de Obras** e **RDO** — `obras/gestao-obras.js`, carregado pelo `index.html`.
 - **Mapa de andamento** por pavimento — `obras/<obra>/<bloco>.html` + `obras/_ponte-firebase.js`.
+- **Robô de RDO pelo WhatsApp** — `robo-whatsapp/` (Firebase Cloud Functions). Cadastro de contatos e horários no CRM em *Gestão de Obras › 🤖 Robô do WhatsApp*. Passo a passo para colocar no ar em [`robo-whatsapp/README.md`](robo-whatsapp/README.md).
 
 ## Gestão de Obras — como funciona
 | Onde | O quê |
