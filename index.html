@@ -1485,103 +1485,112 @@
   };
 
   // ---- NOTAS FISCAIS ----
-  const NF_STATUS = {
-    pendente:  { label:'⚠️ Pendente',          cor:'#E09B00', bg:'#FFFBEB', border:'#FDE68A' },
-    emitida:   { label:'📄 Emitida',            cor:'#1565C0', bg:'#EEF4FF', border:'#BBDEFB' },
-    enviada:   { label:'📨 Enviada ao cliente', cor:'#6366F1', bg:'#EEF2FF', border:'#C7D2FE' },
-    paga:      { label:'✅ Paga',               cor:'#1D9E75', bg:'#F0FDF4', border:'#86EFAC' },
-    atraso:    { label:'🔴 Em atraso',          cor:'#E24B4A', bg:'#FEF2F2', border:'#FECACA' },
+  const SITUACOES_NF=[['pendente','A emitir','#E09B00'],['emitida','Emitida','#0E6FCC'],['enviada','Enviada ao cliente','#6366F1'],['paga','Paga','#16A34A']];
+  const dataOk=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||'')?v:'';
+
+  /** Uma nota por medição. O atraso sai do vencimento; o "Em atraso" marcado à mão continua valendo. */
+  function dadosNota(p,m){
+    const st=m.nfStatus||'pendente',sit=st==='atraso'?'enviada':SITUACOES_NF.some(z=>z[0]===st)?st:'pendente';
+    const venc=dataOk(m.nfVencimento),dias=venc?diasDesde(venc):null;
+    return {p,m,sit,valor:valorNota(m),venc,dias,atrasada:sit!=='paga'&&sit!=='pendente'&&(dias>0||(st==='atraso'&&dias===null))};
+  }
+  function prazoNota(x){
+    const m=x.m,med=dataOk(m.data);
+    if(x.sit==='pendente') return med?`Medida em ${diaMes(med)}${diasDesde(med)>0?`, há ${nDias(diasDesde(med))}`:''}`:'';
+    if(x.sit==='paga') return dataOk(m.nfDataPagamento)?`Paga em ${diaMes(m.nfDataPagamento)}`:'Sem data de pagamento';
+    if(x.atrasada) return x.dias>0?`Venceu há ${nDias(x.dias)}`:'Em atraso';
+    return x.dias===null?'Sem vencimento':x.dias===0?'Vence hoje':`Vence em ${diaMes(x.venc)}`;
+  }
+  function botoesNota(x){
+    const ids=`'${escH(x.p.id)}','${escH(x.m.id)}'`,b=(txt,acao)=>`<button class="fn-tag" onclick="event.stopPropagation();${acao}(${ids})">${txt}</button>`;
+    return (x.sit==='pendente'?b('Registrar nota','emitirNota'):x.sit==='emitida'?b('Marcar enviada','enviarNota')+b('Recebi','receberNota'):x.sit==='enviada'?b('Recebi','receberNota'):'')
+      +(/^https?:\/\//i.test(linkNota(x))?`<a class="fn-tag" href="${escH(linkNota(x))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Ver nota</a>`:'');
+  }
+  const linkNota=x=>String(x.m.nfLink||'').trim();
+  const abreNota=x=>`tabindex="0" onclick="abrirModalNF('${escH(x.p.id)}','${escH(x.m.id)}')" onkeydown="if(event.key==='Enter'&&event.target===this)abrirModalNF('${escH(x.p.id)}','${escH(x.m.id)}')"`;
+  let _nfVer='situacao';
+  const _nfAbertos=new Set();
+  window.verNotas=v=>{_nfVer=v;renderNotasFiscais();};
+  window.abrirClienteNF=k=>{if(!_nfAbertos.delete(k))_nfAbertos.add(k);renderNotasFiscais();document.querySelector(`#nf-cliente .ap-h[data-k="${CSS.escape(k)}"]`)?.focus();};
+  window.abrirTodosNF=abrir=>{_nfAbertos.clear();if(abrir)document.querySelectorAll('#nf-cliente .ap-h').forEach(b=>_nfAbertos.add(b.dataset.k));renderNotasFiscais();};
+
+  window.renderNotasFiscais=function(){
+    const board=document.getElementById('nf-board');if(!board)return;
+    const ano=anoEscolhido(),busca=semAcento(document.getElementById('nf-busca').value);
+    document.getElementById('nf-ano').innerHTML=opcoesAno(ano)+`<option value="todos" ${ano==='todos'?'selected':''}>Todos os anos</option>`;
+    // Nota ainda não paga atravessa a virada do ano, como o serviço em andamento.
+    const lista=propostas.filter(p=>Number(p.etapa)===6).flatMap(p=>(p.srvMedicoes||[]).map(m=>dadosNota(p,m)))
+      .filter(x=>(ano==='todos'||String(anoDe(x.p))===ano||(x.sit!=='paga'&&anoDe(x.p)<Number(ano)))&&(!busca||semAcento([numeroDe(x.p),tituloDe(x.p),x.p.cliente,x.m.desc,x.m.nfNumero].join(' ')).includes(busca)));
+    const quando=x=>x.sit==='pendente'?x.m.data||'9':x.venc||(x.atrasada?'0':'9');
+    lista.sort((a,b)=>a.sit!==b.sit?a.sit.localeCompare(b.sit):a.sit==='paga'?(b.m.nfDataPagamento||'').localeCompare(a.m.nfDataPagamento||''):quando(a).localeCompare(quando(b)));
+    ['situacao','cliente'].forEach(v=>{
+      const on=v===_nfVer,b=document.getElementById('nf-btn-'+v);
+      b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);
+      document.getElementById(v==='cliente'?'nf-cliente':'nf-board').style.display=on?'':'none';
+    });
+    const soma=xs=>xs.reduce((a,x)=>a+x.valor,0),de=(...s)=>lista.filter(x=>s.includes(x.sit)),atr=lista.filter(x=>x.atrasada),notas=n=>plural(n,'nota','notas');
+    document.getElementById('nf-resumo').innerHTML=[['a emitir',de('pendente')],['a receber',de('emitida','enviada')],['em atraso',atr],['recebido',de('paga')]].map(([t,xs])=>`<div class="${t==='em atraso'&&xs.length?'al':''}"><b>${reais(soma(xs))}</b>${t}, ${notas(xs.length)}</div>`).join('');
+    if(_nfVer==='cliente'){renderNotasPorCliente(lista,!!busca);return;}
+    board.innerHTML=SITUACOES_NF.map(([sit,nome,cor])=>{
+      const xs=de(sit);
+      return `<div class="stage"><div class="sth"><div class="stl"><span class="dot" style="background:${cor}"></span><span class="stn">${nome}</span></div><span class="stc">${xs.length}</span></div><div class="fn-soma">${xs.length?reais(soma(xs)):''}</div>${xs.map(x=>{
+        const no=[x.m.nfNumero&&(/^\s*n/i.test(x.m.nfNumero)?x.m.nfNumero:'Nota '+x.m.nfNumero),numeroDe(x.p)].filter(Boolean).join(' · '),pz=prazoNota(x),bt=botoesNota(x);
+        return `<div class="card" style="border-left-color:${x.atrasada?'#A32D2D':cor}" ${abreNota(x)}>
+          ${no?`<div class="fn-no">${escH(no)}</div>`:''}
+          <div class="card-title">${escH(tituloDe(x.p))}</div>
+          <div class="card-client">${escH([x.p.cliente,x.m.desc].filter(Boolean).join(' · '))}</div>
+          <div class="card-value">${reais(x.valor)}</div>
+          ${pz?`<div class="sv-l"><span class="${x.atrasada?'sv-v':''}">${pz}</span></div>`:''}
+          ${bt?`<div class="sv-a">${bt}</div>`:''}
+        </div>`;}).join('')||'<div class="empty slim">Nenhuma nota aqui.</div>'}</div>`;
+    }).join('');
   };
 
-  function getAllMedicoes() {
-    const ganhas = propostas.filter(p => Number(p.etapa) === 6);
-    const all = [];
-    ganhas.forEach(p => {
-      (p.srvMedicoes || []).forEach(m => {
-        all.push({ ...m, proposta: p, propostaId: p.id });
-      });
-    });
-    return all;
+  function renderNotasPorCliente(lista,buscando){
+    const alvo=document.getElementById('nf-cliente'),grupos=new Map();
+    lista.forEach(x=>{const k=semAcento(x.p.cliente)||'-';if(!grupos.has(k))grupos.set(k,{k,nome:x.p.cliente||'Sem cliente',xs:[],total:0,pago:0});const g=grupos.get(k);g.xs.push(x);g.total+=x.valor;if(x.sit==='paga')g.pago+=x.valor;});
+    const gs=[...grupos.values()].sort((a,b)=>(b.total-b.pago)-(a.total-a.pago)||b.total-a.total||a.nome.localeCompare(b.nome,'pt-BR'));
+    if(!gs.length){alvo.innerHTML='<div class="empty">Nenhuma medição neste ano ou nesta busca.</div>';return;}
+    const maior=Math.max(...gs.map(g=>g.total))||1,ordem=x=>SITUACOES_NF.findIndex(z=>z[0]===x.sit),aberto=g=>buscando||_nfAbertos.has(g.k);
+    const rotulo={pendente:['a emitir','a emitir'],emitida:['emitida','emitidas'],enviada:['enviada','enviadas'],paga:['paga','pagas']};
+    const contagem=xs=>SITUACOES_NF.map(z=>[z,xs.filter(x=>x.sit===z[0]).length]).filter(([,n])=>n).map(([z,n])=>`<span><i style="background:${z[2]}"></i>${plural(n,...rotulo[z[0]])}</span>`).join('')+(n=>n?`<span class="sv-v">${n} em atraso</span>`:'')(xs.filter(x=>x.atrasada).length);
+    alvo.innerHTML=`<section class="ap"><div class="ap-c"><span>Cliente</span><span class="ap-lg"><i class="m"></i>Recebido<i class="f"></i>Falta receber</span><span>Total medido</span><span>Falta receber</span><button class="fn-link" onclick="abrirTodosNF(${!gs.every(aberto)})" ${buscando?'hidden':''}>${gs.every(aberto)?'Fechar todos':'Abrir todos'}</button></div>${gs.map(g=>{
+      const on=aberto(g),pct=percentual(g.pago,g.total),falta=g.total-g.pago;
+      return `<div class="ap-g"><button class="ap-h" data-k="${escH(g.k)}" aria-expanded="${on}" onclick="abrirClienteNF(this.dataset.k)"><span class="ap-n"><b>${escH(g.nome)}</b><span class="ap-q">${contagem(g.xs)}</span></span>
+        <span class="ap-b"><span class="ap-t" style="width:${Math.max(3,g.total/maior*100)}%"><i style="width:${pct}%"></i></span><em>${pct}% recebido</em></span>
+        <span class="ap-v">${reais(g.total)}</span><span class="ap-v l">${falta>=.01?reais(falta):'Tudo recebido'}</span><span class="ap-x">${on?'▴':'▾'}</span></button>${on?`<div class="ap-l">${g.xs.sort((a,b)=>ordem(a)-ordem(b)).map(x=>{
+          const z=SITUACOES_NF[ordem(x)];
+          return `<div class="fn-li sv-li" ${abreNota(x)}><span class="fn-no">${escH(x.m.nfNumero||numeroDe(x.p))}</span><span class="ti">${escH([tituloDe(x.p),x.m.desc].filter(Boolean).join(' · '))}</span><span class="et"><i style="background:${z[2]}"></i>${z[0]==='enviada'?'Enviada':z[1]}</span><span class="${x.atrasada?'sv-v':''}">${prazoNota(x)}</span><span class="va">${reais(x.valor)}</span><span class="sv-a">${botoesNota(x)}</span></div>`;}).join('')}</div>`:''}</div>`;}).join('')}</section>`;
   }
 
-  window.renderNotasFiscais = function() {
-    const filtroStatus = document.getElementById('nf-filtro-status')?.value || '';
-    const filtroCliente = document.getElementById('nf-filtro-cliente')?.value || '';
-
-    // Populate cliente filter
-    const sel = document.getElementById('nf-filtro-cliente');
-    if (sel) {
-      const cur = sel.value;
-      const nomes = [...new Set(propostas.filter(p=>Number(p.etapa)===6).map(p=>p.cliente))].sort();
-      sel.innerHTML = '<option value="">Todos os clientes</option>' + nomes.map(n=>`<option value="${n}" ${n===cur?'selected':''}>${n}</option>`).join('');
-    }
-
-    let meds = getAllMedicoes();
-    if (filtroCliente) meds = meds.filter(m => m.proposta.cliente === filtroCliente);
-    if (filtroStatus) meds = meds.filter(m => (m.nfStatus || 'pendente') === filtroStatus);
-
-    // Metrics
-    const total = meds.length;
-    const pendentes = meds.filter(m => !m.nfStatus || m.nfStatus === 'pendente').length;
-    const emitidas = meds.filter(m => m.nfStatus && m.nfStatus !== 'pendente').length;
-    const totalPago = meds.filter(m => m.nfStatus === 'paga').reduce((a,m)=>a+valorNota(m),0);
-    const aReceber = meds.filter(m => m.nfStatus !== 'paga').reduce((a,m)=>a+valorNota(m),0);
-
-    const el = (id,v) => { const e=document.getElementById(id); if(e) e.textContent=v; };
-    el('nf-m-total', total);
-    el('nf-m-pendente', pendentes);
-    el('nf-m-emitida', emitidas);
-    el('nf-m-pago', reais(totalPago));
-    el('nf-m-areceber', reais(aReceber));
-
-    const lista = document.getElementById('nf-lista');
-    if (!lista) return;
-
-    if (!meds.length) {
-      lista.innerHTML = '<div class="empty">Nenhuma medição encontrada.</div>';
-      return;
-    }
-
-    // Group by cliente
-    const porCliente = {};
-    meds.forEach(m => {
-      const cl = m.proposta.cliente || 'Sem cliente';
-      if (!porCliente[cl]) porCliente[cl] = [];
-      porCliente[cl].push(m);
+  // Emitir, enviar e receber direto no cartão. Só muda a medição escolhida; as outras ficam como estão.
+  const acharNota=(pid,mid)=>{const p=propostas.find(x=>x.id===pid),m=(p?.srvMedicoes||[]).find(x=>x.id===mid);return m?{p,m}:null;};
+  function gravarNota(pid,mid,muda,aviso,botao){
+    const a=acharNota(pid,mid);if(!a)return false;
+    return gravarServico(pid,{srvMedicoes:a.p.srvMedicoes.map(m=>m.id===mid?{...m,...muda}:m)},aviso,botao);
+  }
+  const campo=(id,rot,tipo,val,extra='')=>`<div><label class="fl" for="${id}">${rot}</label><input id="${id}" type="${tipo}" value="${escH(val)}" ${extra}></div>`;
+  window.emitirNota=(pid,mid)=>{
+    const a=acharNota(pid,mid);if(!a)return;const {p,m}=a;
+    abrirAcaoServico(p,'Registrar nota emitida',`<div class="fn-par">${campo('na-num','Número da nota','text',m.nfNumero||'')}${campo('na-valor','Valor (R$)','text',valorNota(m)?valorNota(m).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}):'','inputmode="numeric"')}</div><div class="fn-par">${campo('na-data','Data de emissão','date',dataOk(m.nfDataEmissao)||hojeLocal())}${campo('na-venc','Vencimento','date',dataOk(m.nfVencimento))}</div>`,'Salvar nota',b=>{
+      const g=id=>document.getElementById(id).value.trim(),valor=valorToFloat(g('na-valor'));
+      if(!g('na-num')||!valor||!g('na-data')){showToast('Informe número, valor e data de emissão.');return false;}
+      if(g('na-venc')&&g('na-venc')<g('na-data')){showToast('O vencimento não pode ser antes da emissão.');return false;}
+      return gravarNota(pid,mid,{nfStatus:'emitida',nfNumero:g('na-num'),nfValor:valor,nfDataEmissao:g('na-data'),nfVencimento:g('na-venc')},'Nota registrada!',b);
     });
-
-    lista.innerHTML = Object.keys(porCliente).sort().map(cl => {
-      const items = porCliente[cl];
-      return `<div class="nf-group">
-        <div class="nf-group-header">
-          <div class="cl-avatar" style="width:32px;height:32px;font-size:11px">${cl.substring(0,2).toUpperCase()}</div>
-          <span class="nf-group-nome">${cl}</span>
-          <span class="nf-group-count">${items.length} medição(ões)</span>
-        </div>
-        ${items.map(m => {
-          const st = m.nfStatus || 'pendente';
-          const cfg = NF_STATUS[st] || NF_STATUS.pendente;
-          const valor = Number(m.valor || 0);
-          const nfValor = Number(m.nfValor || 0);
-          return `<div class="nf-row">
-            <div class="nf-row-left">
-              <div class="nf-row-desc">${m.desc || 'Medição'}</div>
-              <div class="nf-row-sub">
-                <span>📋 ${m.proposta.titulo||'—'}</span>
-                <span>📅 ${m.data||'—'}</span>
-                <span>💰 ${reais(valor)}</span>
-              </div>
-              ${m.nfNumero ? `<div class="nf-row-numero">📄 ${m.nfNumero}${m.nfDataEmissao?' — '+formatDateBR(m.nfDataEmissao):''}${nfValor?` — ${reais(nfValor)}`:''}</div>` : ''}
-              ${m.nfLink ? `<a href="${m.nfLink}" target="_blank" class="nf-link-btn">🔗 Ver NF</a>` : ''}
-            </div>
-            <div class="nf-row-right">
-              <span class="nf-status-badge" style="color:${cfg.cor};background:${cfg.bg};border:1px solid ${cfg.border}">${cfg.label}</span>
-              <button class="btn-new" style="padding:5px 12px;font-size:11px;margin-top:6px" onclick="abrirModalNF('${m.propostaId}','${m.id}')">✎ Editar NF</button>
-            </div>
-          </div>`;
-        }).join('')}
-      </div>`;
-    }).join('');
+    applyValorMask(document.getElementById('na-valor'));
+  };
+  window.enviarNota=(pid,mid)=>{
+    const a=acharNota(pid,mid);if(!a)return;
+    abrirAcaoServico(a.p,'Nota enviada ao cliente',campo('na-venc','Vencimento','date',dataOk(a.m.nfVencimento)),'Marcar enviada',b=>gravarNota(pid,mid,{nfStatus:'enviada',nfVencimento:document.getElementById('na-venc').value},'Nota marcada como enviada!',b));
+  };
+  window.receberNota=(pid,mid)=>{
+    const a=acharNota(pid,mid);if(!a)return;
+    abrirAcaoServico(a.p,'Pagamento recebido',`<div class="fn-dica">Valor da nota: <b>${reais(valorNota(a.m))}</b></div>${campo('na-pag','Data do pagamento','date',hojeLocal())}`,'Confirmar',b=>{
+      const d=document.getElementById('na-pag').value;
+      if(!d){showToast('Informe a data do pagamento.');return false;}
+      return gravarNota(pid,mid,{nfStatus:'paga',nfDataPagamento:d},'Pagamento registrado!',b);
+    });
   };
 
   window.abrirModalNF = (propostaId, medicaoId) => {
@@ -1591,15 +1600,22 @@
     document.getElementById('nf-proposta-id').value = propostaId;
     document.getElementById('nf-medicao-id').value = medicaoId;
     document.getElementById('nf-med-desc-ref').textContent = m.desc || 'Medição';
-    document.getElementById('nf-med-info-ref').textContent = `${p.titulo} — ${p.cliente} — ${reais(m.valor||0)}`;
+    document.getElementById('nf-med-info-ref').textContent = [numeroDe(p),tituloDe(p),p.cliente,'medição de '+reais(m.valor||0)].filter(Boolean).join(' · ');
     document.getElementById('nf-status').value = m.nfStatus || 'pendente';
     document.getElementById('nf-numero').value = m.nfNumero || '';
     document.getElementById('nf-data-emissao').value = m.nfDataEmissao || '';
     document.getElementById('nf-valor').value = m.nfValor ? Number(m.nfValor).toLocaleString('pt-BR',{minimumFractionDigits:2}) : '';
+    document.getElementById('nf-vencimento').value = dataOk(m.nfVencimento);
+    document.getElementById('nf-pagamento').value = dataOk(m.nfDataPagamento);
+    mostrarPagamento();
     document.getElementById('nf-link').value = m.nfLink || '';
     document.getElementById('nf-obs').value = m.nfObs || '';
     applyValorMask(document.getElementById('nf-valor'));
     document.getElementById('modal-nf').classList.add('open');
+  };
+
+  window.mostrarPagamento = () => {
+    document.getElementById('nf-pag-wrap').style.display = document.getElementById('nf-status').value === 'paga' ? 'block' : 'none';
   };
 
   window.salvarNF = async () => {
@@ -1616,6 +1632,8 @@
       nfNumero: document.getElementById('nf-numero').value.trim(),
       nfDataEmissao: document.getElementById('nf-data-emissao').value,
       nfValor: valorToFloat(document.getElementById('nf-valor').value),
+      nfVencimento: document.getElementById('nf-vencimento').value,
+      nfDataPagamento: document.getElementById('nf-status').value === 'paga' ? document.getElementById('nf-pagamento').value : '',
       nfLink: document.getElementById('nf-link').value.trim(),
       nfObs: document.getElementById('nf-obs').value.trim(),
     };
@@ -2068,21 +2086,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .srv-med-row-val{font-size:13px;font-weight:700;color:var(--vs-green);flex-shrink:0}
 
 /* NOTAS FISCAIS */
-.nf-table-wrap{display:flex;flex-direction:column;gap:12px}
-.nf-group{background:#fff;border-radius:12px;border:1px solid #dce4f0;overflow:hidden}
-.nf-group-header{display:flex;align-items:center;gap:10px;padding:12px 16px;background:#f0f4f8;border-bottom:1px solid #dce4f0}
-.nf-group-nome{font-size:14px;font-weight:700;color:#1a1a1a;flex:1}
-.nf-group-count{font-size:11px;color:#888;background:#fff;padding:2px 8px;border-radius:20px;border:1px solid #ddd}
-.nf-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid #f5f5f0}
-.nf-row:last-child{border-bottom:none}
-.nf-row-left{flex:1;min-width:0}
-.nf-row-desc{font-size:13px;font-weight:700;color:#1a1a1a;margin-bottom:4px}
-.nf-row-sub{display:flex;flex-wrap:wrap;gap:10px;font-size:11px;color:#888;margin-bottom:4px}
-.nf-row-numero{font-size:11px;font-weight:600;color:var(--vs-blue);margin-top:4px}
-.nf-link-btn{display:inline-block;font-size:11px;color:var(--vs-blue);margin-top:4px;text-decoration:none}
-.nf-link-btn:hover{text-decoration:underline}
-.nf-row-right{display:flex;flex-direction:column;align-items:flex-end;flex-shrink:0}
-.nf-status-badge{font-size:11px;font-weight:700;padding:4px 10px;border-radius:20px;white-space:nowrap}
+.sv-b.nf-b{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:760px){.sv-b.nf-b{grid-template-columns:minmax(0,1fr)}}
 
 /* EMPTY */
 .empty{text-align:center;padding:2rem;color:#aaa;font-size:13px}
@@ -2269,34 +2274,15 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 
   <!-- NOTAS FISCAIS -->
   <div id="panel-nf" class="panel">
-    <div class="sec-header">
-      <div class="sec-title">🧾 Notas Fiscais</div>
-      <div class="action-group">
-        <select id="nf-filtro-status" onchange="renderNotasFiscais()" style="font-size:12px;padding:6px 12px;border-radius:20px;border:1px solid #ddd;background:#fff;font-family:inherit">
-          <option value="">Todos os status</option>
-          <option value="pendente">⚠️ Pendente</option>
-          <option value="emitida">📄 Emitida</option>
-          <option value="enviada">📨 Enviada ao cliente</option>
-          <option value="paga">✅ Paga</option>
-          <option value="atraso">🔴 Em atraso</option>
-        </select>
-        <select id="nf-filtro-cliente" onchange="renderNotasFiscais()" style="font-size:12px;padding:6px 12px;border-radius:20px;border:1px solid #ddd;background:#fff;font-family:inherit">
-          <option value="">Todos os clientes</option>
-        </select>
-      </div>
+    <div class="fn-top">
+      <div class="fn-titulo">Notas Fiscais</div>
+      <select id="nf-ano" class="fn-ano" aria-label="Ano das notas" onchange="escolherAno(this.value)"></select>
+      <div class="fn-seg"><button id="nf-btn-situacao" onclick="verNotas('situacao')">Por situação</button><button id="nf-btn-cliente" onclick="verNotas('cliente')">Por cliente</button></div>
+      <input id="nf-busca" type="search" placeholder="Buscar nota, serviço ou cliente" aria-label="Buscar nota, serviço ou cliente" oninput="renderNotasFiscais()">
     </div>
-    <!-- MÉTRICAS NF -->
-    <div class="metrics" style="margin-bottom:1.25rem">
-      <div class="metric"><div class="mlabel">Total de medições</div><div class="mval blue" id="nf-m-total">0</div></div>
-      <div class="metric"><div class="mlabel">NFs pendentes</div><div class="mval amber" id="nf-m-pendente">0</div></div>
-      <div class="metric"><div class="mlabel">NFs emitidas</div><div class="mval blue" id="nf-m-emitida">0</div></div>
-      <div class="metric"><div class="mlabel">Total pago</div><div class="mval green" id="nf-m-pago">R$ 0</div></div>
-      <div class="metric"><div class="mlabel">A receber</div><div class="mval amber" id="nf-m-areceber">R$ 0</div></div>
-    </div>
-    <!-- TABELA NF -->
-    <div class="nf-table-wrap">
-      <div id="nf-lista"></div>
-    </div>
+    <div id="nf-resumo" class="sv-r"></div>
+    <div id="nf-board" class="sv-b nf-b"></div>
+    <div id="nf-cliente" style="display:none"></div>
   </div>
 
   <!-- COMPRADORES -->
@@ -2617,7 +2603,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 <!-- MODAL NOTA FISCAL -->
 <div class="modal-bg" id="modal-nf">
   <div class="modal" style="max-width:480px">
-    <div class="mh"><div class="mt">🧾 Nota Fiscal</div><button class="mc" onclick="closeModal('modal-nf')">×</button></div>
+    <div class="mh"><div class="mt">Nota fiscal</div><button class="mc" onclick="closeModal('modal-nf')">×</button></div>
     <div style="padding:14px 20px;background:#f0f4f8;border-bottom:1px solid #e8e7e0">
       <div style="font-size:11px;color:#888;margin-bottom:3px">Medição</div>
       <div style="font-size:14px;font-weight:700;color:#1a1a1a" id="nf-med-desc-ref"></div>
@@ -2626,22 +2612,22 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
     <div class="fg">
       <input type="hidden" id="nf-proposta-id">
       <input type="hidden" id="nf-medicao-id">
-      <div class="fgf"><label class="fl">Status da NF *</label>
-        <select id="nf-status">
-          <option value="pendente">⚠️ Pendente — sem NF ainda</option>
-          <option value="emitida">📄 Emitida</option>
-          <option value="enviada">📨 Enviada ao cliente</option>
-          <option value="paga">✅ Paga</option>
-          <option value="atraso">🔴 Em atraso</option>
+      <div class="fgf"><label class="fl">Situação</label>
+        <select id="nf-status" onchange="mostrarPagamento()">
+          <option value="pendente">A emitir</option>
+          <option value="emitida">Emitida</option>
+          <option value="enviada">Enviada ao cliente</option>
+          <option value="atraso">Em atraso</option>
+          <option value="paga">Paga</option>
         </select>
       </div>
-      <div class="fgf"><label class="fl">Número da NF</label><input id="nf-numero" type="text" placeholder="Ex: NF-e 001234"></div>
-      <div class="fgf"><label class="fl">Data de emissão</label><input id="nf-data-emissao" type="date"></div>
-      <div class="fgf"><label class="fl">Valor da NF (R$)</label><input id="nf-valor" type="text" placeholder="0,00" inputmode="numeric"></div>
+      <div class="fn-par"><div><label class="fl">Número da nota</label><input id="nf-numero" type="text" placeholder="Ex.: 1234"></div><div><label class="fl">Valor da nota (R$)</label><input id="nf-valor" type="text" placeholder="0,00" inputmode="numeric"></div></div>
+      <div class="fn-par"><div><label class="fl">Data de emissão</label><input id="nf-data-emissao" type="date"></div><div><label class="fl">Vencimento</label><input id="nf-vencimento" type="date"></div></div>
+      <div id="nf-pag-wrap"><label class="fl">Data do pagamento</label><input id="nf-pagamento" type="date"></div>
       <div class="fgf"><label class="fl">Link da NF (opcional)</label><input id="nf-link" type="url" placeholder="https://drive.google.com/..."></div>
       <div class="fgf"><label class="fl">Observações</label><textarea id="nf-obs" placeholder="Informações adicionais..." style="min-height:60px"></textarea></div>
     </div>
-    <div class="mf"><button class="btn-cancel" onclick="closeModal('modal-nf')">Cancelar</button><button class="btn-save" onclick="salvarNF()">Salvar NF</button></div>
+    <div class="mf"><button class="btn-cancel" onclick="closeModal('modal-nf')">Cancelar</button><button class="btn-save" onclick="salvarNF()">Salvar nota</button></div>
   </div>
 </div>
 
