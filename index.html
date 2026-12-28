@@ -69,6 +69,7 @@
       document.getElementById('login-screen').style.display='none';
       const uName=user.email.split('@')[0];
       document.getElementById('user-label').textContent=uName;
+      document.getElementById('user-inicial').textContent=uName.slice(0,2).toUpperCase();
       const hubUser=document.getElementById('hub-user');
       if(hubUser) hubUser.textContent=uName;
       const hubBadge=document.getElementById('hub-role');
@@ -79,7 +80,7 @@
       if(obrasUser) obrasUser.textContent=uName;
       window.rotearModulo();
       const usuariosTab = document.getElementById('tab-usuarios');
-      if (usuariosTab) usuariosTab.style.display = currentUserRole === 'admin' ? 'inline-block' : 'none';
+      if (usuariosTab) usuariosTab.style.display = currentUserRole === 'admin' ? 'block' : 'none';
       const badge = document.getElementById('role-badge');
       if (badge) badge.textContent = ROLE_LABEL[currentUserRole] || 'OPERADOR';
       subscribeAll();
@@ -216,6 +217,7 @@
       alertas=snap.docs.map(d=>({id:d.id,...d.data()}));
       renderAlertas();
       renderDashboard();
+      contarAvisos();
     });
     unsubClientes = onSnapshot(query(collection(db,'clientes'),orderBy('nome','asc')), snap=>{
       clientes=snap.docs.map(d=>({id:d.id,...d.data()}));
@@ -912,6 +914,7 @@
     renderDashboard();
     renderServicos();
     renderNotasFiscais();
+    contarAvisos();
   };
 
   function renderPorEtapa(lista){
@@ -1459,10 +1462,36 @@
   // ---- PAINEL ----
   window.showPanel=(name,el)=>{
     document.querySelectorAll('#main-app .panel').forEach(p=>p.classList.remove('active'));
-    document.querySelectorAll('#main-app .tab').forEach(t=>t.classList.remove('active'));
+    document.querySelectorAll('#main-app .tab').forEach(t=>{t.classList.remove('active');t.removeAttribute('aria-current');});
     document.getElementById('panel-'+name)?.classList.add('active');
-    if(el)el.classList.add('active');
+    if(el){el.classList.add('active');el.setAttribute('aria-current','page');el.scrollIntoView({block:'nearest',inline:'nearest'});}
+    if(el?.id!=='tab-cadastros') document.getElementById('cad-nome').textContent='Cadastros';
   };
+  window.irCadastro=(name,nome)=>{fecharMenus();document.getElementById('cad-nome').textContent=nome;showPanel(name,document.getElementById('tab-cadastros'));};
+
+  // Menus do topo: abrem embaixo do botão e fecham ao clicar fora, rolar ou apertar Esc.
+  let _menuBotao=null;
+  function fecharMenus(){
+    document.querySelectorAll('.tp-menu').forEach(m=>m.hidden=true);
+    _menuBotao?.setAttribute('aria-expanded','false');_menuBotao=null;
+  }
+  window.abrirMenu=(id,botao)=>{
+    const mesmo=_menuBotao===botao;fecharMenus();if(mesmo)return;
+    const m=document.getElementById(id),r=botao.getBoundingClientRect();
+    m.hidden=false;_menuBotao=botao;botao.setAttribute('aria-expanded','true');
+    m.style.top=r.bottom+6+'px';m.style.left=Math.max(8,Math.min(r.left,document.documentElement.clientWidth-m.offsetWidth-8))+'px';
+    [...m.querySelectorAll('button')].find(b=>b.offsetParent!==null||b.offsetWidth)?.focus({preventScroll:true});
+  };
+  document.addEventListener('click',e=>{if(_menuBotao&&!e.target.closest('.tp-menu')&&!_menuBotao.contains(e.target))fecharMenus();});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&_menuBotao){const b=_menuBotao;fecharMenus();b.focus();}});
+  window.addEventListener('scroll',fecharMenus,{passive:true});window.addEventListener('resize',fecharMenus);
+
+  /** Número vermelho nas abas: alertas de hoje ou vencidos e notas em atraso, de qualquer ano. */
+  function contarAvisos(){
+    const poe=(id,n,o)=>{const e=document.getElementById(id);e.hidden=!n;e.textContent=n>99?'99+':n;e.title=n?`${n} ${o}`:'';};
+    poe('cont-alertas',alertas.filter(a=>!a.feito&&a.data&&a.data.split('T')[0]<=hojeLocal()).length,'para hoje ou vencidos');
+    poe('cont-nf',propostas.filter(p=>Number(p.etapa)===6).flatMap(p=>(p.srvMedicoes||[]).map(m=>dadosNota(p,m))).filter(x=>x.atrasada).length,'em atraso');
+  }
 
   // ---- EXPORT ----
   window.exportCSV=()=>{
@@ -1863,7 +1892,23 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .fn-dica{font-size:13px;color:#51617a;line-height:1.5}
 .fn-erro{font-size:13px;color:#A32D2D}
 .fn-arq{align-self:flex-start;cursor:pointer}.fn-arq input{display:none!important}
-#main-app>.header{padding:8px 16px;margin-bottom:10px}#main-app>.tabs{margin-bottom:12px;padding:4px}#main-app>.tabs .tab{padding:6px 12px}
+.tp{position:sticky;top:8px;z-index:40;display:flex;align-items:center;gap:14px;background:#fff;border-radius:12px;padding:7px 12px;margin-bottom:12px;box-shadow:0 1px 5px rgba(20,40,80,.1)}
+.tp-m{display:flex;align-items:center;gap:9px;padding-right:14px;border-right:1px solid #e3e9f2}.tp-m img{width:32px;height:32px}
+.tp-m b{display:block;font-size:13px;color:var(--vs-blue-dark);white-space:nowrap;line-height:1.2}.tp-m span{display:block;font-size:11px;line-height:1.3;color:#5b6b82}
+.tp-n{display:flex;gap:2px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}.tp-n::-webkit-scrollbar{display:none}
+.tp svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.tp .tab{display:flex;align-items:center;gap:6px;padding:8px 12px;font-size:13px;font-weight:600;color:#51617a;border-radius:8px}
+.tp .tab:hover{background:#f1f5fb;color:var(--vs-blue-dark)}.tp .tab.active{background:var(--vs-blue);color:#fff;box-shadow:none}
+.tp-c{min-width:17px;padding:1px 5px;border-radius:9px;background:#C33434;color:#fff;font-size:10px;font-weight:700;text-align:center;line-height:15px}
+.tp-d{display:flex;align-items:center;gap:8px}
+.tp-b{display:flex;align-items:center;gap:6px;font-family:inherit;font-size:12px;font-weight:600;color:var(--vs-blue-dark);background:#fff;border:1px solid #d5deea;border-radius:8px;padding:7px 11px;cursor:pointer}.tp-b:hover{background:#f1f5fb}
+.tp-u{width:33px;height:33px;border-radius:50%;border:none;background:#dfe8f6;color:var(--vs-blue-dark);font-family:inherit;font-size:12px;font-weight:700;cursor:pointer}.tp-u:hover{background:#cfdcf0}
+.tp-menu{position:fixed;z-index:60;min-width:170px;background:#fff;border:1px solid #dde5f0;border-radius:10px;padding:5px;box-shadow:0 8px 24px rgba(20,40,80,.16)}
+.tp-menu button{display:block;width:100%;text-align:left;font-family:inherit;font-size:13px;color:#1a1a1a;background:none;border:none;border-radius:7px;padding:8px 11px;cursor:pointer}.tp-menu button:hover{background:#f1f5fb}
+.tp-q{padding:7px 11px 9px;border-bottom:1px solid #e8edf5;margin-bottom:4px}.tp-q b{display:block;font-size:13px}.tp-q span{font-size:11px;color:#5b6b82}
+.tp button:focus-visible,.tp-menu button:focus-visible{outline:2px solid var(--vs-blue-cyan);outline-offset:-2px}
+@media(max-width:1080px){.tp{flex-wrap:wrap;gap:8px 14px}.tp-m{border:none;flex:1}.tp-n{order:3;flex:1 0 100%}}
+@media(max-width:760px){.tp{position:static}}
 #imp-corpo{display:flex;flex-direction:column;gap:12px}
 .fn-resumo{background:#f3f7fd;border-radius:9px;padding:12px 14px;font-size:13px;color:#41526b;line-height:1.6}
 .fn-resumo b{color:#1a1a1a}
@@ -2181,27 +2226,29 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 
 <!-- MAIN APP -->
 <div id="main-app">
-  <div class="header">
-    <div class="brand">
-      <img src="data:image/png;base64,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" class="logo-sm" alt="VS">
-      <div><div class="bn">Construtora Vieira & Silva</div><div class="bs">Gestão de Propostas Comerciais</div></div>
+  <header class="tp">
+    <div class="tp-m"><img src="data:image/png;base64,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" alt=""><div><b>Vieira &amp; Silva</b><span>Comercial</span></div></div>
+    <nav class="tp-n" aria-label="Telas do Comercial">
+      <button class="tab active" onclick="showPanel('dashboard',this)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Dashboard</button>
+      <button class="tab" onclick="showPanel('funil',this)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>Funil</button>
+      <button class="tab" onclick="showPanel('servicos',this);renderServicos()"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>Aprovados</button>
+      <button class="tab" onclick="showPanel('nf',this);renderNotasFiscais()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Notas Fiscais<span class="tp-c" id="cont-nf" hidden></span></button>
+      <button class="tab" onclick="showPanel('alertas',this)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg>Alertas<span class="tp-c" id="cont-alertas" hidden></span></button>
+      <button class="tab" id="tab-cadastros" aria-haspopup="true" aria-expanded="false" onclick="abrirMenu('menu-cadastros',this)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span id="cad-nome">Cadastros</span> ▾</button>
+    </nav>
+    <div class="tp-d">
+      <button class="tp-b" onclick="voltarModulos()" title="Voltar à escolha de módulos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg><span>Módulos</span></button>
+      <button class="tp-u" aria-haspopup="true" aria-expanded="false" aria-label="Sua conta" onclick="abrirMenu('menu-conta',this)" id="user-inicial"></button>
     </div>
-    <div class="hright">
-      <button class="btn-sm btn-modulos" onclick="voltarModulos()" title="Voltar à escolha de módulos">▦ Módulos</button>
-      <div class="user-pill">👤 <span id="user-label"></span> <span class="badge-adm" id="role-badge">ADM</span></div>
-      <button class="btn-sm" onclick="doLogout()">Sair</button>
-    </div>
+  </header>
+  <div class="tp-menu" id="menu-cadastros" hidden>
+    <button onclick="irCadastro('clientes','Clientes')">Clientes</button>
+    <button onclick="irCadastro('compradores','Compradores')">Compradores</button>
+    <button id="tab-usuarios" onclick="irCadastro('usuarios','Usuários')" style="display:none">Usuários</button>
   </div>
-
-  <div class="tabs">
-    <button class="tab active" onclick="showPanel('dashboard',this)">📊 Dashboard</button>
-    <button class="tab" onclick="showPanel('funil',this)">📋 Funil</button>
-    <button class="tab" onclick="showPanel('servicos',this);renderServicos()">✅ Aprovados</button>
-    <button class="tab" onclick="showPanel('nf',this);renderNotasFiscais()">🧾 Notas Fiscais</button>
-    <button class="tab" onclick="showPanel('alertas',this)">🔔 Alertas</button>
-    <button class="tab" onclick="showPanel('clientes',this)">🏢 Clientes</button>
-    <button class="tab" onclick="showPanel('compradores',this)">👤 Compradores</button>
-    <button class="tab" id="tab-usuarios" onclick="showPanel('usuarios',this)" style="display:none">⚙️ Usuários</button>
+  <div class="tp-menu" id="menu-conta" hidden>
+    <div class="tp-q"><b id="user-label"></b><span id="role-badge"></span></div>
+    <button onclick="doLogout()">Sair</button>
   </div>
 
   <!-- DASHBOARD -->
