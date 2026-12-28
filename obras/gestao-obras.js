@@ -780,11 +780,28 @@ async function novaObra(pre) {
         $("ob-usar").disabled = true;
         try {
           if (ja.guardada) await mudarGuardada(ja, false, []);
-          await pre.aoCriar(ja.id, ja.nome); fecharModal(); toast(ja.guardada ? "Obra de volta: confira o início" : "Proposta ligada à obra");
+          await pre.aoCriar(ja.id, ja.nome, true); fecharModal(); toast(ja.guardada ? "Obra de volta: confira o início" : "Proposta ligada à obra");
           location.hash = `#acompanhamento/${ja.id}/${ja.guardada ? "cadastro" : "painel"}`;
         }
         catch (e) { $("ob-err").textContent = erroMsg(e); $("ob-usar").disabled = false; }
       };
+    } else {
+      // o serviço pode ser de uma obra que já existe (um aditivo, por exemplo): as do mesmo cliente vêm primeiro
+      const mesmo = o => slugCliente(clienteDaObra(o)) === slugCliente(pre.cliente), obras = S.obras.filter(o => !o.legado && !o.demo).sort((a, b) => mesmo(b) - mesmo(a));
+      if (obras.length) {
+        const dele = obras.filter(mesmo), lig = document.createElement("div"); lig.className = `cad-lig ${dele.length ? "on" : ""}`;
+        lig.innerHTML = `<label for="ob-existe"><b>${dele.length ? "Este cliente já tem obra cadastrada." : "A obra já está cadastrada?"}</b> Se este serviço é dela, ligue aqui em vez de cadastrar outra.</label>
+          <div><select id="ob-existe"><option value="">Escolha a obra...</option>${obras.map(o => `<option value="${esc(o.id)}" ${dele.length === 1 && o === dele[0] ? "selected" : ""}>${esc(o.nome)}${clienteDaObra(o) ? ` (${esc(clienteDaObra(o))})` : ""}</option>`).join("")}</select><button class="btn-save" id="ob-ligar">Ligar a esta obra</button></div>`;
+        document.querySelector("#go-modal .cad-2").before(lig);
+        const bt = $("ob-ligar"), sel = $("ob-existe"), ver = () => { bt.disabled = !sel.value; };
+        sel.addEventListener("change", ver); ver();
+        bt.onclick = async () => {
+          const o = S.obras.find(x => x.id === sel.value); if (!o) return;
+          bt.disabled = true;
+          try { await pre.aoCriar(o.id, o.nome, true); fecharModal(); toast(`Serviço ligado à obra ${o.nome}`); location.hash = "#comercial"; }
+          catch (e) { $("ob-err").textContent = erroMsg(e); bt.disabled = false; }
+        };
+      }
     }
     if (pre.cliente) $("ob-cliente").value = pre.cliente;
     if (pre.nome) { $("ob-nome").value = pre.nome; $("ob-nome").dispatchEvent(new Event("input")); }
@@ -3339,6 +3356,8 @@ details.go-box summary{cursor:pointer}
 .go-acima{color:#B45309;font-weight:700}
 .go-alerta{color:#B45309;font-weight:700;font-size:11.5px}
 .go-alerta-box{background:#FFF7E6;border:1px solid #FCD9A0;color:#7A4B00;border-radius:8px;padding:8px 10px;font-size:12.5px;margin:8px 0;line-height:1.45}
+.cad-lig{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:10px 18px;align-items:center;background:#F4F7FC;border:1px solid #DCE5F2;border-radius:10px;padding:11px 14px;margin-bottom:14px;font-size:13px;color:#434A68;line-height:1.45}.cad-lig.on{background:#E9F4FF;border-color:#BAD7F5}.cad-lig b{color:#21214F}.cad-lig>div{display:flex;gap:8px}.cad-lig select{flex:1;min-width:0}.cad-lig button{white-space:nowrap}.cad-lig button:disabled{opacity:.5}
+@media(max-width:760px){.cad-lig{grid-template-columns:1fr}.cad-lig>div{flex-wrap:wrap}.cad-lig select{flex-basis:100%}}
 .go-ok-box{background:#E9F7F1;border:1px solid #A7DFC8;color:#11684D;border-radius:8px;padding:8px 10px;font-size:12.5px;margin:8px 0;line-height:1.45}
 .go-chip{display:inline-block;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:20px;margin:1px 3px 1px 0;white-space:nowrap}
 .c-nao_iniciada{background:#EEF2F7;color:#535A77}.c-em_andamento{background:#E3F2FF;color:#215BC1}.c-concluida{background:#E1F5EE;color:#11684D}
