@@ -7,7 +7,7 @@ O encarregado conversa por áudio com o **Vini**, o assistente virtual no númer
 | Quando | O que o robô faz |
 |---|---|
 | Durante o dia | Guarda fotos, áudios e textos que o encarregado mandar. Antes das 15h só responde "Anotado ✅", uma vez. |
-| **15h** | Chama cada encarregado que ainda não fechou o RDO e vai perguntando, por áudio, só o que falta: efetivo, tempo de manhã e de tarde, o que foi feito, fotos, material faltando e o que precisa para amanhã. |
+| **15h** | Chama cada encarregado que ainda não fechou o RDO e vai perguntando, por áudio, só o que falta: efetivo, tempo de manhã e de tarde, o que foi feito, máquinas e equipamentos (chegou, saiu ou deu problema), fotos, material faltando e o que precisa para amanhã. |
 | Quando completa | Grava o RDO no CRM, confirma para o encarregado e avisa os gestores com os botões **Aprovar** e **Corrigir**. |
 | **16h** | Cobra quem não respondeu e manda aos gestores a lista de quem falta, para ligar cobrando. |
 | **17h** | Manda aos gestores o resumo do dia: quem mandou RDO, o que está urgente e o material separado por obra. |
@@ -17,6 +17,8 @@ O gestor também pode:
 - tocar em **Corrigir** e mandar a correção por texto ou áudio (ex.: "eram 6 serventes");
 - mandar **resumo** a qualquer hora;
 - perguntar livremente: "o que a Ita Vilela pediu essa semana?".
+
+**Máquinas e equipamentos:** a lista da empresa fica no CRM (RDO › Equipamentos), em `robo_config/equipamentos`. Todo dia o robô cita os que estão na obra e pergunta se algum chegou, saiu ou deu problema. A resposta vai para o RDO, e a lista só muda quando o RDO é aprovado. Equipamento que saiu sem destino informado aparece no CRM em "Falta dizer onde está".
 
 Outros detalhes:
 - Quem cuida de mais de uma obra: o robô pergunta de qual obra é, e o comando "trocar obra" muda de obra.

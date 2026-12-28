@@ -1,5 +1,6 @@
 // Acesso ao Firestore do CRM (firebase-admin). Coleções do robô:
 //   robo_config/geral            dias da semana, feriados, liga/desliga
+//   robo_config/equipamentos     máquinas e equipamentos da empresa e onde está cada um
 //   robo_contatos/<telefone>     encarregados e gestores (cadastro feito no CRM)
 //   robo_dias/<data>__<obra>     conversa do dia por obra (mensagens, campos, perguntas)
 //   robo_entrada/<wamid>         fila de mensagens recebidas (evita processar duas vezes)
@@ -9,6 +10,7 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { normalizarTelefone, fmtData } from "./util.js";
 import { ROBO_UID } from "./rdo.js";
+import { aplicarMovimentos } from "./equipamentos.js";
 
 const agoraISO = () => new Date().toISOString();
 
@@ -16,6 +18,7 @@ export function criarArmazem(fs) {
   const contatoRef = id => fs.collection("robo_contatos").doc(id);
   const diaRef = (data, obraId) => fs.collection("robo_dias").doc(`${data}__${obraId}`);
   const rdoRef = (obraId, data) => fs.collection("obras").doc(obraId).collection("rdos").doc(data);
+  const equipRef = fs.collection("robo_config").doc("equipamentos");
   const hist = (tx, obraId, h, por) => tx.set(fs.collection("obras").doc(obraId).collection("historico").doc(),
     { campos: null, ...h, autorUid: por.uid, autorNome: por.nome, em: FieldValue.serverTimestamp(), emISO: agoraISO() });
 
@@ -24,6 +27,8 @@ export function criarArmazem(fs) {
       const s = await fs.collection("robo_config").doc("geral").get();
       return { ativo: true, diasSemana: [1, 2, 3, 4, 5], feriados: [], ...(s.exists ? s.data() : {}) };
     },
+    /** Todos os equipamentos da empresa. */
+    async equipamentos() { const s = await equipRef.get(); return s.exists ? s.data().lista || [] : []; },
     async contato(tel) {
       const id = normalizarTelefone(tel);
       const s = await contatoRef(id).get();
@@ -72,11 +77,13 @@ export function criarArmazem(fs) {
       if (r.origem && r.origem !== "crm" && r.atualizadoPor && r.atualizadoPor !== ROBO_UID) return { acao: "bloqueado", status: "editado" };
       // Rascunho feito à mão no CRM: o robô completa sem apagar o que já estava lá.
       // O que era manual fica guardado em baseManual, para as atualizações seguintes não duplicarem nada.
-      const base = r.baseManual || (r.origem !== "whatsapp" ? { maoDeObra: r.maoDeObra || [], atividades: r.atividades || [], fotos: r.fotos || [], ocorrencias: r.ocorrencias || "", observacoes: r.observacoes || "" } : null);
+      const base = r.baseManual || (r.origem !== "whatsapp" ? { maoDeObra: r.maoDeObra || [], atividades: r.atividades || [], fotos: r.fotos || [], ocorrencias: r.ocorrencias || "", observacoes: r.observacoes || "", equipMov: r.equipMov || [], equipamentos: r.equipamentos || [] } : null);
       const novo = base ? {
         ...conteudo,
         maoDeObra: base.maoDeObra.length ? base.maoDeObra : conteudo.maoDeObra,
         atividades: [...base.atividades, ...conteudo.atividades],
+        equipMov: [...(base.equipMov || []), ...conteudo.equipMov],
+        equipamentos: conteudo.equipamentos.length ? conteudo.equipamentos : base.equipamentos || [],
         fotos: [...base.fotos, ...conteudo.fotos.filter(f => !base.fotos.some(x => x.id === f.id))],
         ocorrencias: [base.ocorrencias, conteudo.ocorrencias].filter(Boolean).join("\n"),
         observacoes: [base.observacoes, conteudo.observacoes].filter(Boolean).join("\n"),
@@ -111,6 +118,9 @@ export function criarArmazem(fs) {
       if (r.status !== "enviado") return { ok: false, motivo: "status", status: r.status };
       if ((r.atividades || []).some(a => a.itemId)) return { ok: false, motivo: "tarefas" };
       const versao = (r.versao || 0) + 1;
+      const eq = await tx.get(equipRef), lista = eq.exists ? eq.data().lista || [] : [];
+      if ((r.equipMov || []).length || lista.some(e => e.desfaz?.rdo === `${obraId}__${data}`))
+        tx.set(equipRef, { lista: aplicarMovimentos(lista, obraId, r.equipMov, data), atualizadoEm: FieldValue.serverTimestamp(), atualizadoPor: por.uid }, { merge: true });
       tx.update(ref, { status: "aprovado", versao, aprovadorUid: por.uid, aprovadorNome: por.nome, aprovadoEm: FieldValue.serverTimestamp(), lancamentos: [],
         eventos: [...(r.eventos || []), { acao: "aprovar", versao, porUid: por.uid, porNome: por.nome, emISO: agoraISO(), motivo: "aprovado pelo WhatsApp" }],
         atualizadoEm: FieldValue.serverTimestamp() });

@@ -1,16 +1,18 @@
 // Mundo simulado para os testes: banco em memória, WhatsApp que só anota o que foi enviado
 // e uma "IA" de regras simples (entende frases do tipo "3 pedreiros", "sol de manhã").
 import { conteudoRdo } from "../src/rdo.js";
+import { aplicarMovimentos } from "../src/equipamentos.js";
 
 const clone = x => (x == null ? x : JSON.parse(JSON.stringify(x)));
 
-export function bancoSimulado({ contatos = [], obras = [], config = {} } = {}) {
+export function bancoSimulado({ contatos = [], obras = [], config = {}, equipamentos = [] } = {}) {
   const S = { contatos: new Map(contatos.map(c => [c.id, clone(c)])), obras: new Map(obras.map(o => [o.id, clone(o)])),
-    dias: new Map(), rdos: new Map(), arquivos: [], entradas: new Map(), audios: new Map(), desconhecidos: new Map(), hist: [] };
+    dias: new Map(), rdos: new Map(), arquivos: [], entradas: new Map(), audios: new Map(), desconhecidos: new Map(), hist: [], equip: clone(equipamentos) };
   const k = (a, b) => `${a}__${b}`;
   return {
     S,
     config: async () => ({ ativo: true, diasSemana: [1, 2, 3, 4, 5], feriados: [], ...config }),
+    equipamentos: async () => clone(S.equip),
     contato: async tel => clone(S.contatos.get(String(tel).replace(/\D/g, ""))) || null,
     atualizarContato: async (id, p) => S.contatos.set(id, { ...(S.contatos.get(id) || {}), ...clone(p) }),
     contatos: async () => [...S.contatos.entries()].map(([id, c]) => ({ id, ...clone(c) })).filter(c => c.ativo !== false),
@@ -31,6 +33,7 @@ export function bancoSimulado({ contatos = [], obras = [], config = {} } = {}) {
       if (!r) return { ok: false, motivo: "nao_existe" };
       if (r.status === "aprovado") return { ok: false, motivo: "ja_aprovado", por: r.aprovadorNome };
       if ((r.atividades || []).some(a => a.itemId)) return { ok: false, motivo: "tarefas" };
+      S.equip = aplicarMovimentos(S.equip, o, r.equipMov, d);
       Object.assign(r, { status: "aprovado", versao: (r.versao || 0) + 1, aprovadorNome: por.nome }); return { ok: true };
     },
     salvarArquivo: async (o, a) => { const meta = { id: "arq" + (S.arquivos.length + 1), nome: a.nome, tipo: a.tipo, tamanho: 100 }; S.arquivos.push({ obraId: o, ...meta }); return { ...meta, thumb: a.thumb }; },
@@ -70,7 +73,7 @@ const sa = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
 export function iaSimulada() {
   const chamadas = { extrair: 0, corrigir: 0, responder: 0 };
   function extrairTexto(textos) {
-    const c = { efetivo: [], climaManha: "", climaTarde: "", atividades: [], materiais: [], amanha: "", ocorrencias: "", respondidos: {}, encerrar: false };
+    const c = { efetivo: [], climaManha: "", climaTarde: "", atividades: [], materiais: [], equipamentos: [], observacoes: "", amanha: "", ocorrencias: "", respondidos: {}, encerrar: false };
     for (const bruto of textos) {
       const t = sa(bruto);
       const ef = [...t.matchAll(/(\d+|um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez) (pedreiros?|serventes?|carpinteiros?|eletricistas?|pintor(?:es)?)/g)];
@@ -80,6 +83,10 @@ export function iaSimulada() {
       if (/^fizemos|^fiz|foi feito|reboco|alvenaria|pintura/.test(t)) c.atividades.push({ descricao: bruto.replace(/^fizemos /i, "") });
       if (/falta|faltando|precis(o|amos) de/.test(t) && !/amanha/.test(t)) c.materiais.push({ item: bruto, quantidade: "", urgente: /urgente|acabou/.test(t) });
       if (/nao falta|nada de material|material ta ok/.test(t)) { c.materiais = []; c.respondidos.materiais = true; }
+      const eq = t.match(/(chegou|saiu|quebrou|voltou) (?:a |o |um |uma )?(betoneira|compactador|martelete|gerador)(.*)/);
+      if (eq) c.equipamentos.push({ tipo: { chegou: "chegou", saiu: "saiu", quebrou: "problema", voltou: "resolvido" }[eq[1]], nome: eq[2], obs: eq[3].trim() });
+      if (/equipamento.*(nada|normal)|tudo normal/.test(t)) c.respondidos.equipamentos = true;
+      if (/sem servico/.test(t)) c.observacoes = "Sem serviço hoje";
       if (/amanha/.test(t)) { if (/nada/.test(t)) c.respondidos.amanha = true; else c.amanha = bruto; }
       if (/sem foto/.test(t)) c.respondidos.fotos = true;
       if (/e so isso|pode fechar|sem servico/.test(t)) c.encerrar = true;

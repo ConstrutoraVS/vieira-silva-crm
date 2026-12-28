@@ -3,7 +3,7 @@
 //   deps = { db, wa, ia, voz, foto, agora, log }
 import crypto from "node:crypto";
 import { dataLocal, horaLocal, fmtData, semAcento, paramModelo, somaDias, telefoneLegivel } from "./util.js";
-import { proximaPergunta, faltando } from "./perguntas.js";
+import { proximaPergunta, textoPergunta, perguntaAntesDeEncerrar, faltando } from "./perguntas.js";
 import { conteudoRdo, rdoParaCampos, textoRdo, textoConfirmacao, resumoCurto, textoResumoDia, ROBO_UID } from "./rdo.js";
 
 export const HORA_CHAMADO = 15;
@@ -209,6 +209,9 @@ async function registrarNoDia(msg, contato, obra, deps, { avaliar }) {
   if (avaliar) await avaliarDia(hoje, obra.id, contato, obra, deps, { versaoVista: dia.versao, novaFoto: !!foto });
 }
 
+const equipDaObra = async (obraId, deps) => (await deps.db.equipamentos()).filter(e => e.local === obraId);
+const conteudoDoDia = async (campos, fotos, obraId, data, deps) => conteudoRdo(campos, fotos, { lista: await deps.db.equipamentos(), obraId, data });
+
 /** Releitura do dia pela IA e próxima pergunta (ou fechamento do RDO). */
 async function avaliarDia(data, obraId, contato, obra, deps, { versaoVista = null, comecar = false, novaFoto = false } = {}) {
   let dia = await deps.db.dia(data, obraId);
@@ -219,7 +222,7 @@ async function avaliarDia(data, obraId, contato, obra, deps, { versaoVista = nul
   const precisaIA = dia.camposVersao !== dia.versao && (!novaFoto || dia.mensagens.slice(-1)[0]?.texto !== "[foto]");
   let campos = dia.campos || {};
   if (precisaIA && dia.mensagens.some(m => !m.deRobo && m.texto && m.texto !== "[foto]")) {
-    campos = await deps.ia.extrair({ obraNome: obra.nome, encarregado: contato.nome || "", mensagens: dia.mensagens });
+    campos = await deps.ia.extrair({ equipamentos: await equipDaObra(obraId, deps), obraNome: obra.nome, encarregado: contato.nome || "", mensagens: dia.mensagens });
     const ok = await deps.db.mudarDia(data, obraId, d => (d && d.versao === dia.versao ? { ...d, campos, camposVersao: d.versao } : null));
     if (!ok) return;   // chegou mensagem nova enquanto a IA lia
   }
@@ -239,14 +242,15 @@ async function avaliarDia(data, obraId, contato, obra, deps, { versaoVista = nul
     return;
   }
 
-  const prox = campos.encerrar ? null : proximaPergunta(campos, (dia.fotos || []).length, dia.tentativas);
+  const prox = campos.encerrar ? perguntaAntesDeEncerrar(campos, dia.tentativas) : proximaPergunta(campos, (dia.fotos || []).length, dia.tentativas);
   if (!prox) return fecharRdo(data, obra, contato, dia, deps);
 
   const agora = deps.agora();
   if (dia.perguntaAtual === prox.id && dia.perguntaEm && agora - new Date(dia.perguntaEm) < REPETIR_APOS_MS && !comecar) return;
+  const pergunta = textoPergunta(prox, prox.id === "equipamentos" ? await equipDaObra(obraId, deps) : []);
   const primeira = !Object.keys(dia.tentativas || {}).length;
   const repetindo = dia.perguntaAtual === prox.id;
-  const texto = primeira ? `E aí, ${primeiroNome(contato.nome) || "tudo bem"}! Aqui é o ${ASSISTENTE}. Bora fechar o diário de hoje da ${obra.nome}. ${prox.texto}` : repetindo ? `Só pra confirmar: ${prox.texto.charAt(0).toLowerCase()}${prox.texto.slice(1)}` : prox.texto;
+  const texto = primeira ? `E aí, ${primeiroNome(contato.nome) || "tudo bem"}! Aqui é o ${ASSISTENTE}. Bora fechar o diário de hoje da ${obra.nome}. ${pergunta}` : repetindo ? `Só pra confirmar: ${pergunta.charAt(0).toLowerCase()}${pergunta.slice(1)}` : pergunta;
   await deps.db.mudarDia(data, obraId, d => ({ ...d, modo: "coletando", perguntaAtual: prox.id, perguntaEm: agora.toISOString(),
     tentativas: { ...(d.tentativas || {}), [prox.id]: ((d.tentativas || {})[prox.id] || 0) + 1 }, mensagens: [...d.mensagens, msgRobo(texto, agora)] }));
   await dizer(deps, contato, texto);
@@ -256,7 +260,7 @@ async function fecharRdo(data, obra, contato, dia, deps) {
   // Só um processamento fecha o RDO (várias mensagens podem chegar juntas).
   const vez = await deps.db.mudarDia(data, obra.id, d => (d && d.status === "aberto" ? { ...d, status: "fechando" } : null));
   if (!vez) return;
-  const conteudo = conteudoRdo(dia.campos, dia.fotos);
+  const conteudo = await conteudoDoDia(dia.campos, dia.fotos, obra.id, data, deps);
   const autor = `${contato.nome || contato.id} (WhatsApp)`;
   let res;
   try { res = await deps.db.gravarRdoRobo(obra.id, data, conteudo, autor); }
@@ -277,7 +281,7 @@ async function fecharRdo(data, obra, contato, dia, deps) {
 
 /** Mensagem que chega depois do RDO fechado: atualiza o RDO e avisa só quem está com a conversa aberta. */
 async function atualizarRdoConcluido(data, obra, contato, dia, deps) {
-  const conteudo = conteudoRdo(dia.campos, dia.fotos);
+  const conteudo = await conteudoDoDia(dia.campos, dia.fotos, obra.id, data, deps);
   const autor = `${contato.nome || contato.id} (WhatsApp)`;
   const res = await deps.db.gravarRdoRobo(obra.id, data, conteudo, autor);
   if (res.acao === "bloqueado") { await deps.wa.texto(dest(contato), `Anotei ✅ O RDO de hoje da ${obra.nome} já foi ${res.status === "aprovado" ? "aprovado" : "conferido"}; vou avisar o Gustavo.`); }
@@ -365,7 +369,9 @@ async function mensagemGestor(msg, g, deps) {
     const r = await deps.db.rdo(obraId, data);
     if (!r) { await deps.wa.texto(dest(g), "Não achei o RDO para corrigir."); return; }
     const novos = await deps.ia.corrigir({ rdo: rdoParaCampos(r), correcao: texto });
-    const conteudo = conteudoRdo(novos, r.fotos || []);
+    const conteudo = await conteudoDoDia(novos, r.fotos || [], obraId, data, deps);
+    // a correção não falou de equipamento: mantém a lista como estava no RDO
+    if (JSON.stringify(conteudo.equipMov) === JSON.stringify(r.equipMov || [])) conteudo.equipamentos = r.equipamentos || [];
     conteudo.atividades = [...(r.atividades || []).filter(x => x.itemId), ...conteudo.atividades];
     try { await deps.db.corrigirRdo(obraId, data, conteudo, { uid: g.uid || ROBO_UID, nome: `${g.nome || g.id} (WhatsApp)` }); }
     catch (e) { await deps.wa.texto(dest(g), e.message); return; }
@@ -383,7 +389,7 @@ async function mensagemGestor(msg, g, deps) {
   const obrasIds = [...new Set((await deps.db.contatos()).flatMap(c => c.obras || []))];
   const rdos = (await deps.db.rdosDesde(obrasIds, somaDias(hoje, -14))).filter(r => r.status !== "cancelado").map(r => ({
     obra: r.obraId, data: r.data, situacao: r.status, efetivo: r.maoDeObra, clima: r.clima, atividades: (r.atividades || []).map(x => x.descricao),
-    materiais: r.materiais, amanha: r.amanha, ocorrencias: r.ocorrencias, impedimentos: r.impedimentos, observacoes: r.observacoes, fotos: (r.fotos || []).length
+    equipamentos: r.equipamentos, mudancasEquipamentos: r.equipMov, materiais: r.materiais, amanha: r.amanha, ocorrencias: r.ocorrencias, impedimentos: r.impedimentos, observacoes: r.observacoes, fotos: (r.fotos || []).length
   }));
   const nomes = {};
   for (const id of obrasIds) nomes[id] = (await deps.db.obra(id))?.nome || id;

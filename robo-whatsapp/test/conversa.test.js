@@ -12,6 +12,7 @@ const ZE = "5581911110001", JOAO = "5581922220002", GUSTAVO = "5581933330003", C
 function mundo(hora = "2026-12-28T15:00:00", extra = {}) {   // 28/12/2026 é segunda-feira
   const rel = relogio(hora);
   const db = bancoSimulado({
+    equipamentos: extra.equipamentos || [],
     obras: [{ id: "ita", nome: "Clínica Ita Vilela", situacao: "em_andamento" }, { id: "sol", nome: "Instituto Solidare", situacao: "em_andamento" }, { id: "velha", nome: "Obra Velha", situacao: "concluida" }],
     contatos: [
       { id: ZE, nome: "Zé Carlos", papel: "encarregado", obras: ["ita", "velha"], ativo: true },
@@ -92,6 +93,8 @@ test("fluxo completo: chamado das 15h, perguntas por áudio, RDO enviado e aprov
   await fala(ZE, "audio", { midiaId: "audio:fez sol o dia todo" });
   assert.match(ultimaFala(wa, ZE), /O que foi feito/);
   await fala(ZE, "audio", { midiaId: "audio:fizemos reboco do segundo andar" });
+  assert.match(ultimaFala(wa, ZE), /máquinas e equipamentos/);
+  await fala(ZE, "audio", { midiaId: "audio:com equipamento tudo normal" });
   assert.match(ultimaFala(wa, ZE), /fotos/);
 
   // Duas fotos seguidas: a pergunta seguinte sai uma vez só.
@@ -142,7 +145,7 @@ test("encarregado que pede para fechar antes de responder tudo; correção do ge
   await fala(GUSTAVO, "texto", { texto: "boa tarde" });   // abre a janela do gestor
   assert.match(wa.para(GUSTAVO).at(-1).texto, /resumo/);
   assert.equal(deps.ia.chamadas.responder, 0);              // saudação não gasta IA
-  await fala(ZE, "texto", { texto: "4 pedreiros e 4 serventes, sol, fizemos alvenaria do muro" });
+  await fala(ZE, "texto", { texto: "4 pedreiros e 4 serventes, sol, fizemos alvenaria do muro, equipamento tudo normal" });
   assert.match(ultimaFala(wa, ZE), /fotos/);
   await fala(ZE, "texto", { texto: "sem foto hoje, nada de material, amanha nada. e so isso" });
   const rdo = await db.rdo("ita", "2026-12-28");
@@ -164,7 +167,7 @@ test("encarregado que pede para fechar antes de responder tudo; correção do ge
 
 test("mensagem depois do RDO fechado atualiza o RDO", async () => {
   const { wa, fala, db } = mundo("2026-12-28T15:30:00");
-  await fala(JOAO, "texto", { texto: "2 pedreiros, sol, fizemos pintura da fachada, sem foto, nada de material, amanha nada, pode fechar" });
+  await fala(JOAO, "texto", { texto: "2 pedreiros, sol, fizemos pintura da fachada, equipamento tudo normal, sem foto, nada de material, amanha nada, pode fechar" });
   assert.equal((await db.rdo("sol", "2026-12-28")).status, "enviado");
   assert.equal(wa.para(JOAO).filter(e => e.tipo === "audio").length, 0);   // João prefere texto
   await fala(JOAO, "texto", { texto: "esqueci: falta tinta acrilica" });
@@ -186,7 +189,7 @@ test("encarregado com duas obras escolhe a obra antes de registrar", async () =>
 
 test("16h: lembrete para quem não fez e lista para os gestores; 17h: resumo", async () => {
   const { wa, fala, db, deps, rel } = mundo("2026-12-28T15:20:00");
-  await fala(JOAO, "texto", { texto: "2 pedreiros, sol, fizemos pintura, sem foto, amanha nada" });
+  await fala(JOAO, "texto", { texto: "2 pedreiros, sol, fizemos pintura, equipamento tudo normal, sem foto, amanha nada" });
   assert.match(ultimaFala(wa, JOAO), /material/);
   await fala(JOAO, "texto", { texto: "falta massa corrida, urgente" });
   rel.ir("2026-12-28T16:00:00"); wa.limpar();
@@ -223,7 +226,7 @@ test("fim de semana e feriado: horários não disparam", async () => {
 
 test("pergunta livre do gestor vai para a IA com os RDOs recentes", async () => {
   const { wa, fala, deps } = mundo("2026-12-28T15:30:00");
-  await fala(JOAO, "texto", { texto: "2 pedreiros, sol, fizemos pintura, sem foto, falta tinta, amanha nada, pode fechar" });
+  await fala(JOAO, "texto", { texto: "2 pedreiros, sol, fizemos pintura, equipamento tudo normal, sem foto, falta tinta, amanha nada, pode fechar" });
   await fala(GUSTAVO, "texto", { texto: "o que o Solidare pediu essa semana?" });
   assert.equal(deps.ia.chamadas.responder, 1);
   assert.match(wa.para(GUSTAVO).at(-1).texto, /com 1 RDO/);
@@ -274,4 +277,61 @@ test("texto de enchimento da IA não conta como resposta", async () => {
   const r = conteudoRdo({ atividades: [{ descricao: "Pintura de três salas", local: "Não informado" }], ocorrencias: "Nenhuma ocorrência informada." }, []);
   assert.equal(r.atividades[0].descricao, "Pintura de três salas");
   assert.equal(r.ocorrencias, "");
+});
+
+const EQ = [
+  { id: "b1", nome: "Betoneira 400 L", qtd: 1, local: "ita", situacao: "Operando" }, { id: "a1", nome: "Andaime", qtd: 10, local: "ita", situacao: "Operando" },
+  { id: "c1", nome: "Compactador", qtd: 1, local: "escritorio", situacao: "Operando" }, { id: "m1", nome: "Martelete", qtd: 1, local: "sol", situacao: "Operando" }
+];
+
+test("equipamentos: pergunta cita os da obra; resposta entra no RDO e a lista muda só na aprovação", async () => {
+  const { wa, fala, db } = mundo("2026-12-28T15:30:00", { equipamentos: EQ });
+  await fala(GUSTAVO, "texto", { texto: "oi" });
+  await fala(ZE, "texto", { texto: "3 pedreiros, sol, fizemos reboco" });
+  assert.match(ultimaFala(wa, ZE), /Na obra estão: Betoneira 400 L e Andaime\. Hoje chegou algum, saiu algum, ou algum deu problema\?/);
+  await fala(ZE, "texto", { texto: "a betoneira nao, quebrou a betoneira o motor nao liga" });
+  await fala(ZE, "texto", { texto: "chegou o compactador" });
+  await fala(ZE, "texto", { texto: "sem foto, nada de material, amanha nada" });
+  const r = await db.rdo("ita", "2026-12-28");
+  assert.deepEqual(r.equipMov.map(m => [m.tipo, m.nome]), [["problema", "betoneira"], ["chegou", "compactador"]]);
+  assert.deepEqual(r.equipamentos.map(e => [e.nome, e.situacao]), [["Betoneira 400 L", "Com problema"], ["Andaime", "Operando"], ["Compactador", "Operando"]]);
+  assert.match(wa.para(GUSTAVO).at(-1).texto, /Equipamentos:\*\n• Deu problema: betoneira — o motor nao liga ⚠️\n• Chegou: compactador/);
+  assert.equal(db.S.equip.find(e => e.id === "c1").local, "escritorio");   // ainda não aprovado
+  await fala(GUSTAVO, "texto", { texto: "ok" });
+  assert.equal(db.S.equip.find(e => e.id === "c1").local, "ita");
+  assert.equal(db.S.equip.find(e => e.id === "b1").problema, "o motor nao liga");
+  assert.match(textoResumoDia("2026-12-28", [{ obraNome: "A", rdo: r }]), /Urgente:\*\n• A: betoneira com problema \(o motor nao liga\)/);
+});
+
+test("equipamentos: 'é só isso' ainda recebe a pergunta uma vez; 'sem serviço' não recebe", async () => {
+  const { wa, fala, db } = mundo("2026-12-28T15:30:00", { equipamentos: EQ });
+  await fala(ZE, "texto", { texto: "3 pedreiros, sol, fizemos reboco, e so isso" });
+  assert.match(ultimaFala(wa, ZE), /máquinas e equipamentos/);
+  assert.equal(await db.rdo("ita", "2026-12-28"), null);
+  await fala(ZE, "texto", { texto: "sei la" });
+  assert.equal((await db.rdo("ita", "2026-12-28")).status, "enviado");
+  await fala(JOAO, "texto", { texto: "hoje sem servico" });
+  assert.equal((await db.rdo("sol", "2026-12-28")).status, "enviado");
+});
+
+test("equipamentos: regras da lista da empresa", async () => {
+  const { aplicarMovimentos: ap, nomesEquip } = await import("../src/equipamentos.js");
+  const m = (tipo, nome, x = {}) => ({ tipo, nome, ...x }), limpa = l => l.map(({ desfaz, ...e }) => e);
+  const acha = (l, id) => l.find(e => e.id === id);
+  // saiu: sem destino fica "a conferir"; com escritório vai para a reserva
+  assert.equal(acha(ap(EQ, "ita", [m("saiu", "betoneira")], "2026-12-28"), "b1").local, "");
+  assert.equal(acha(ap(EQ, "ita", [m("saiu", "betoneira", { obs: "foi pro escritório" })], "2026-12-28"), "b1").local, "escritorio");
+  // saiu só uma parte
+  const p = ap(EQ, "ita", [m("saiu", "andaime", { qtd: 4 })], "2026-12-28");
+  assert.equal(acha(p, "a1").qtd, 6); assert.equal(p.at(-1).qtd, 4); assert.equal(p.length, 5);
+  // equipamento de outra obra não é puxado sozinho: entra como novo, para conferir
+  const n = ap(EQ, "ita", [m("chegou", "martelete")], "2026-12-28");
+  assert.equal(acha(n, "m1").local, "sol"); assert.equal(n.at(-1).novo, true);
+  // aprovar de novo não duplica; corrigir desfaz o que tinha mudado
+  assert.deepEqual(ap(p, "ita", [m("saiu", "andaime", { qtd: 4 })], "2026-12-28"), p);
+  assert.deepEqual(limpa(ap(p, "ita", [], "2026-12-28")), EQ);
+  assert.deepEqual(limpa(ap(n, "ita", [], "2026-12-28")), EQ);
+  // obra que não tem o equipamento: "saiu" não mexe em nada
+  assert.deepEqual(ap(EQ, "sol", [m("saiu", "betoneira")], "2026-12-28"), EQ);
+  assert.equal(nomesEquip(EQ), "Betoneira 400 L, Andaime, Compactador e Martelete");
 });

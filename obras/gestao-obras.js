@@ -13,6 +13,7 @@
      obras/<obra>/arquivos/<id>  fotos comprimidas e anexos pequenos
      obras/<obra>/historico      auditoria (somente inclusão)
      obras/<obra>/serie          eventos de avanço para a curva de evolução
+     robo_config/equipamentos    máquinas e equipamentos da empresa (só administrador)
      obras/<obra>/el, cfg        mapa de andamento (páginas antigas, inalteradas)
    As garantias de servidor estão em firestore.rules (raiz do repositório).
    ===================================================================== */
@@ -199,7 +200,8 @@ const S = {
   obraId: null, unsubItens: null, unsubRdos: null, itens: [], itensProntos: false, rdos: [], modelo: null,
   aba: null, rota: [], sub: [], modoHub: null,
   ui: { busca: "", situacao: "", resp: "", etapa: "", prazo: "", soEtapas: false, ocultarConcluidas: false, abertos: new Set(), limite: 600, inicializado: null },
-  rdoEd: null
+  rdoEd: null,
+  cli: null, eq: false, equip: [], unsubEquip: null, hub: { chave: null, unsub: [], por: new Map() }
 };
 const $ = id => document.getElementById(id);
 const toast = m => C.showToast(m);
@@ -227,8 +229,9 @@ function parar() {
   _assinado = null;
   // ao sair, descarrega o mapa (o iframe guarda a sessão de quem estava logado)
   const corpo = $("obra-corpo"); if (corpo) { corpo.innerHTML = ""; corpo.dataset.mapa = ""; }
-  [S.unsubObras, S.unsubUsuarios, S.unsubItens, S.unsubRdos].forEach(u => u && u());
-  Object.assign(S, { obras: [], usuarios: [], unsubObras: null, unsubUsuarios: null, obraId: null, unsubItens: null, unsubRdos: null, itens: [], rdos: [], modelo: null });
+  [S.unsubObras, S.unsubUsuarios, S.unsubItens, S.unsubRdos, S.unsubEquip].forEach(u => u && u());
+  soltarHub();
+  Object.assign(S, { equip: [], unsubEquip: null, obras: [], usuarios: [], unsubObras: null, unsubUsuarios: null, obraId: null, unsubItens: null, unsubRdos: null, itens: [], rdos: [], modelo: null });
 }
 
 let _assinado = null;
@@ -248,6 +251,7 @@ async function assinarGeral() {
   S.unsubUsuarios = onSnapshot(collection(C.db, "usuarios"), snap => {
     S.usuarios = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.nome || a.email).localeCompare(String(b.nome || b.email), "pt-BR"));
   }, e => console.warn("usuarios", e));
+  if (C.perfil() === "admin") S.unsubEquip = onSnapshot(refEquip(), d => { S.equip = d.exists() ? d.data().lista || [] : []; if (S.modoHub === "rdo" && !S.obraId) desenhar(); }, e => console.warn("equipamentos", e));
   await new Promise(res => {
     const q = C.perfil() === "admin" ? collection(C.db, "obras") : query(collection(C.db, "obras"), where("membrosUids", "array-contains", uid()));
     let primeira = true;
@@ -279,12 +283,18 @@ async function rotear(partes, modo) {
   if (!modo && partes[1] === "rdo") { location.replace("#rdo/" + partes.join("/")); return; }
   S.modoHub = modo || null;
   await assinarGeral();
-  const [obraId, aba, ...resto] = partes;
+  let [obraId, aba, ...resto] = partes;
+  // no RDO: #rdo (clientes) · #rdo/equipamentos · #rdo/~<cliente> · #rdo/<obra>/rdo/<data>
+  S.eq = modo === "rdo" && obraId === "equipamentos";
+  S.cli = modo === "rdo" && String(obraId || "").startsWith("~") ? obraId.slice(1) : null;
+  if (S.eq || S.cli) obraId = null;
   S.rota = partes;
   if (obraId && obraId !== S.obraId) abrirObra(obraId);
   if (!obraId) fecharObra();
   S.aba = modo === "rdo" ? "rdo" : aba === "cronograma" ? "tarefas" : (aba || "painel");
   S.sub = resto;
+  const o = obraAtual();
+  if (modo === "rdo" && o && !o.legado && !resto[0]) { S.ui.rdoObra = o.id; location.replace("#rdo/~" + slugCliente(clienteDaObra(o))); return; }
   desenhar();
 }
 
@@ -305,7 +315,7 @@ function abrirObra(id) {
   }, e => { console.error("itens", e); S.itensProntos = true; desenharErro(e); });
   S.unsubRdos = onSnapshot(COL("rdos"), snap => {
     S.rdos = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.data.localeCompare(a.data));
-    if (S.aba === "painel" || (S.aba === "rdo" && !S.sub.length)) desenhar();
+    if (S.aba === "painel") desenhar();
     else if (S.aba === "rdo" && S.sub[0] && !(S.rdoEd && S.rdoEd.dirty)) abrirRdoEditor(S.sub[0]);
   }, e => console.error("rdos", e));
 }
@@ -329,9 +339,10 @@ function desenhar() {
   if (!S.obraId || !o) {
     det.style.display = "none"; lista.style.display = "block";
     if (S.obraId && !o) { lista.innerHTML = `<div class="obra-vazio"><h3>Obra não encontrada ou sem acesso</h3><p><a href="${raizHub()}">Voltar para a lista de obras</a></p></div>`; return; }
-    renderListaObras();
+    if (rdo) renderRdoHub(); else renderListaObras();
     return;
   }
+  soltarHub();
   lista.style.display = "none"; det.style.display = "block";
   const p = papelAtual();
   $("obra-titulo").innerHTML = `${esc(o.nome)} ${o.demo ? '<span class="go-demo">DEMONSTRAÇÃO · dados fictícios</span>' : ""}`;
@@ -343,6 +354,7 @@ function desenhar() {
     ? [["mapa", "Mapa de andamento"]]
     : [["painel", "Painel"], ["tarefas", "Tarefas (EAP)"], ["mapa", "Mapa"], ...(pode().admin ? [["cadastro", "Cadastro e acesso"]] : [])];
   if (o.legado && !rdo && S.aba !== "mapa") S.aba = "mapa";
+  document.querySelector("#obra-detalhe .obra-head").style.display = rdo && !o.legado ? "none" : "";
   $("obra-tabs").style.display = rdo ? "none" : "";
   $("obra-tabs").innerHTML = abas.map(([k, t]) => `<a class="tab ${S.aba === k ? "active" : ""}" href="${base}/${k}${k === "mapa" && blocos[0] ? "/" + (S.sub[0] && S.aba === "mapa" ? S.sub[0] : blocos[0].id) : ""}">${t}</a>`).join("");
   const corpo = $("obra-corpo");
@@ -353,7 +365,7 @@ function desenhar() {
   if (!S.itensProntos) { corpo.innerHTML = `<div class="go-carregando">Carregando…</div>`; return; }
   if (S.aba === "painel") return renderPainel();
   if (S.aba === "tarefas") return renderTarefas();
-  if (S.aba === "rdo") return S.sub[0] ? abrirRdoEditor(S.sub[0]) : renderRdoLista();
+  if (S.aba === "rdo") return abrirRdoEditor(S.sub[0]);
   if (S.aba === "cadastro") return pode().admin ? renderCadastro() : (corpo.innerHTML = `<div class="obra-vazio"><h3>Somente administradores</h3></div>`);
   corpo.innerHTML = "";
 }
@@ -363,24 +375,25 @@ function desenhar() {
 // ---------------------------------------------------------------------
 /** Nome do cliente da obra: o informado no cadastro ou o que veio do orçamento. */
 const clienteDaObra = o => String(o.cliente || (o.origemOrcamento && o.origemOrcamento.cliente) || "").trim();
+/** Endereço do cliente no RDO; junta grafias diferentes do mesmo nome. */
+const slugCliente = nome => nome ? slug(nome) : "sem-cliente";
 /** Clientes com obra que ainda não terminou. Puro — testado separadamente. */
 export function clientesAtivos(obras) {
-  const chave = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
   const m = new Map(), sem = [];
   for (const o of obras) {
     if (o.demo || o.situacao === "concluida") continue;
     const nome = clienteDaObra(o);
     if (!nome) { sem.push(o); continue; }
-    const k = chave(nome);
+    const k = slugCliente(nome);
     if (!m.has(k)) m.set(k, { nome, obras: [] });
     m.get(k).obras.push(o);
   }
   return { clientes: [...m.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")), sem };
 }
 function renderListaObras() {
-  const el = $("obras-lista"), rdo = S.modoHub === "rdo";
+  const el = $("obras-lista");
   const admin = C.perfil() === "admin";
-  const obras = rdo ? S.obras.filter(o => !o.legado) : S.obras;
+  const obras = S.obras;
   const legadas = S.obras.filter(o => o.legado);
   const de = s => obras.filter(o => o.situacao === s);
   const andamento = de("em_andamento"), iniciar = de("nao_iniciada").sort((a, b) => String(a.inicioPrev || "9").localeCompare(String(b.inicioPrev || "9"))), paradas = de("paralisada"), prontas = de("concluida");
@@ -388,12 +401,6 @@ function renderListaObras() {
   const bloco = (id, t, l, vazio = "") => l.length || vazio ? `<section class="ob-sec" id="${id}"><h3>${t} <span>${l.length}</span></h3>${l.length ? grade(l) : `<p class="ob-nada">${vazio}</p>`}</section>` : "";
   const recolhido = (t, l) => l.length ? `<details class="go-mais ob-sec"><summary>${t} <span>${l.length}</span></summary>${grade(l)}</details>` : "";
   const vazio = `<div class="obra-vazio"><div class="obra-vazio-ic">🏗️</div><h3>Nenhuma obra ${admin ? "cadastrada" : "liberada para você"}</h3><p>${admin ? "Cadastre a primeira em Gestão de Obras." : "Peça a um administrador para incluir seu usuário na equipe da obra."}</p></div>`;
-  if (rdo) {
-    el.innerHTML = `<div class="obras-intro go-intro"><div><h2>Relatório diário de obra</h2><p>Escolha a obra para registrar ou aprovar o RDO.</p></div>
-      ${admin ? `<div class="go-acoes"><button class="btn-export" onclick="GO.roboWhatsapp()">Robô do WhatsApp</button></div>` : ""}</div>
-      ${obras.length ? grade([...andamento, ...iniciar, ...paradas]) + recolhido("Concluídas", prontas) : vazio}`;
-    return;
-  }
   const { clientes, sem } = clientesAtivos(obras);
   const quadro = (n, t, id) => `<button class="ob-q" onclick="document.getElementById('${id}').scrollIntoView({behavior:'smooth',block:'start'})"><b>${n}</b><span>${t}</span></button>`;
   el.innerHTML = `
@@ -427,7 +434,7 @@ function cardObra(o) {
       ${C.perfil() === "admin" ? "" : `<dt>Seu papel</dt><dd>${esc(PAPEIS[p] || "—")}</dd>`}
       ${o.legado ? `<dt>Situação</dt><dd><span class="obra-sub">Somente mapa — aguardando cadastro</span></dd>` : ""}
     </dl>
-    <div class="obra-go">${S.modoHub === "rdo" ? "Abrir RDOs" : "Abrir obra"} →</div>
+    <div class="obra-go">Abrir obra →</div>
   </a>`;
 }
 
@@ -1461,62 +1468,277 @@ async function carregarHistItem(det, id) {
 // RDO — Relatório Diário de Obra
 // ---------------------------------------------------------------------
 const chipRdo = s => `<span class="go-chip r-${s}">${STATUS_RDO[s] || s}</span>`;
-function renderRdoLista() {
-  S.rdoEd = null;
-  const P = pode();
-  const filtro = S.ui.rdoFiltro || "";
-  const lista = S.rdos.filter(r => !filtro || r.status === filtro);
-  const pend = S.rdos.filter(r => r.status === "enviado").length;
-  $("obra-corpo").innerHTML = `
-    <div class="go-toolbar">
-      ${P.registrar ? `<div class="go-novo-rdo"><label class="fl">Data do relatório</label><input type="date" id="rdo-nova-data" value="${hojeISO()}" max="${hojeISO()}"><button class="btn-new" onclick="GO.novoRdo()">+ Novo RDO</button></div>` : ""}
-      <span class="go-flex"></span>
-      <select id="rdo-filtro"><option value="">Todas as situações</option>${Object.entries(STATUS_RDO).map(([k, v]) => `<option value="${k}" ${filtro === k ? "selected" : ""}>${v}</option>`).join("")}</select>
-    </div>
-    ${pend && P.gerir ? `<div class="migr-banner"><div><b>${pend} relatório(s) aguardando sua aprovação</b><span>Ao aprovar, a produção informada entra nas tarefas vinculadas.</span></div><button class="btn-migr" onclick="document.getElementById('rdo-filtro').value='enviado';GO.filtroRdo('enviado')">Ver pendentes</button></div>` : ""}
-    <div class="go-rdo-lista">${lista.length ? lista.map(r => {
-      const mo = (r.maoDeObra || []).reduce((s, m) => s + (Number(m.qtd) || 0), 0);
-      const nat = (r.atividades || []).length;
-      return `<a class="go-rdo-card" href="#rdo/${encodeURIComponent(S.obraId)}/rdo/${r.id}">
-        <div class="go-rdo-data">${fmtData(r.data)}<span>${["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(r.data + "T12:00").getDay()]}</span></div>
-        <div class="go-rdo-info"><div>${chipRdo(r.status)}${r.versao > 1 ? ` <span class="go-muted">corrigido (v${r.versao})</span>` : ""}</div>
-          <div class="go-muted">${nat} atividade(s) · ${mo} pessoa(s) · ${(r.fotos || []).length} foto(s) · clima: ${esc([r.clima?.manha, r.clima?.tarde].filter(Boolean).join(" / ") || "—")}</div>
-          <div class="go-muted">Autor: ${esc(r.autorNome || "—")}${r.aprovadorNome && r.status === "aprovado" ? ` · Aprovado por ${esc(r.aprovadorNome)}` : ""}</div></div>
-        <div class="obra-go">Abrir →</div></a>`;
-    }).join("") : `<div class="obra-vazio"><div class="obra-vazio-ic">📝</div><h3>Nenhum relatório${filtro ? " nesta situação" : ""}</h3><p>${P.registrar ? "Crie o RDO do dia com o botão acima." : ""}</p></div>`}</div>`;
-  $("rdo-filtro").onchange = e => filtroRdo(e.target.value);
+// ---------- Máquinas e equipamentos da empresa ----------
+// Um documento só (robo_config/equipamentos), lido também pelo robô do WhatsApp.
+// local: "escritorio" · id da obra · "" (saiu da obra e falta dizer para onde foi)
+export const MOV_EQUIP = { chegou: "Chegou", saiu: "Saiu", problema: "Deu problema", resolvido: "Voltou a funcionar" };
+const refEquip = () => doc(C.db, "robo_config", "equipamentos");
+const chaveEquip = t => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const equipParaRdo = l => l.map(e => ({ nome: e.nome, situacao: e.situacao || "Operando", qtd: Number(e.qtd) || 1 }));
+/** Acha pelo nome: igual, ou um contido no outro. Só responde se não houver dúvida. */
+function acharEquip(lista, nome) {
+  const n = chaveEquip(nome); if (!n) return null;
+  const igual = lista.filter(e => chaveEquip(e.nome) === n); if (igual.length) return igual[0];
+  const parte = lista.filter(e => { const k = chaveEquip(e.nome); return ` ${k} `.includes(` ${n} `) || ` ${n} `.includes(` ${k} `); });
+  return parte.length === 1 ? parte[0] : null;
 }
-function filtroRdo(v) { S.ui.rdoFiltro = v; renderRdoLista(); }
+/**
+ * Atualiza a lista da empresa com o que o RDO informou. Aplicar de novo o mesmo RDO (corrigido) desfaz a vez anterior.
+ * Mesma regra em robo-whatsapp/src/equipamentos.js. Puro — testado separadamente.
+ */
+export function aplicarMovimentos(lista, obraId, movs, data) {
+  const rdo = `${obraId}__${data}`;
+  let out = lista.flatMap(e => e.desfaz && e.desfaz.rdo === rdo ? (e.desfaz.antes ? [{ ...e.desfaz.antes }] : []) : [{ ...e }]);
+  const mudar = (e, patch) => { const { desfaz, ...antes } = e; Object.assign(e, patch, { desfaz: desfaz && desfaz.rdo === rdo ? desfaz : { rdo, antes } }); };
+  const criar = d => out.push({ id: `${rdo}__${out.length}_${chaveEquip(d.nome).replace(/ /g, "-").slice(0, 30)}`, codigo: "", situacao: "Operando", problema: "", obs: "", desde: data, ...d, desfaz: { rdo, antes: null } });
+  for (const m of movs || []) {
+    const nome = String(m.nome || "").trim(); if (!nome) continue;
+    const aqui = acharEquip(out.filter(e => e.local === obraId), nome), q = Number(m.qtd) || 0;
+    if (m.tipo === "chegou") {
+      const fora = acharEquip(out.filter(e => !e.local), nome) || acharEquip(out.filter(e => e.local === "escritorio"), nome);
+      const n = fora ? Number(fora.qtd) || 1 : 0;
+      if (fora && (!q || q >= n)) mudar(fora, { local: obraId, desde: data });
+      else if (fora) { mudar(fora, { qtd: n - q }); criar({ nome: fora.nome, qtd: q, local: obraId }); }
+      else if (!aqui || q) criar({ nome, qtd: q || 1, local: obraId, novo: true });
+    } else if (m.tipo === "saiu") {
+      if (!aqui) continue;
+      const n = Number(aqui.qtd) || 1, local = /escritorio/.test(chaveEquip(m.obs)) ? "escritorio" : "";
+      if (q && q < n) { mudar(aqui, { qtd: n - q }); criar({ nome: aqui.nome, qtd: q, local }); }
+      else mudar(aqui, { local, desde: data });
+    } else if (m.tipo === "problema") {
+      const p = { situacao: "Com problema", problema: String(m.obs || "").trim() };
+      if (aqui) mudar(aqui, p); else criar({ nome, qtd: q || 1, local: obraId, novo: true, ...p });
+    } else if (m.tipo === "resolvido" && aqui) mudar(aqui, { situacao: "Operando", problema: "" });
+  }
+  return out;
+}
+async function mudarEquip(fn) {
+  await runTransaction(C.db, async tx => {
+    const s = await tx.get(refEquip());
+    tx.set(refEquip(), { lista: fn(s.exists() ? s.data().lista || [] : []), atualizadoEm: serverTimestamp(), atualizadoPor: uid() });
+  });
+}
+/** Depois de aprovar. Devolve o aviso para a tela. */
+async function aplicarEquipDoRdo(obraId, r) {
+  const base = "RDO aprovado — produção lançada", movs = r.equipMov || [], rdo = `${obraId}__${r.data}`;
+  if (!movs.length && !S.equip.some(e => e.desfaz && e.desfaz.rdo === rdo)) return base;
+  try { await mudarEquip(l => aplicarMovimentos(l, obraId, movs, r.data)); return "RDO aprovado — produção e equipamentos atualizados"; }
+  catch (e) { console.warn("equipamentos", e); return "RDO aprovado, mas a lista de equipamentos não foi atualizada. Peça a um administrador."; }
+}
+const equipDe = id => S.equip.filter(e => e.local === id).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+const comProblema = e => ["Com problema", "Em manutenção"].includes(e.situacao);
+const somaEquip = l => l.reduce((s, e) => s + (Number(e.qtd) || 1), 0);
+const linhaEquip = e => `<div class="eq-l${comProblema(e) ? " eq-ruim" : ""}"><button class="eq-n" onclick="GO.abrirEquip('${esc(e.id)}')"><b>${esc(e.nome)}${(Number(e.qtd) || 1) > 1 ? ` <i>${esc(e.qtd)} un.</i>` : ""}</b><span>${[e.codigo && esc(e.codigo), e.situacao && e.situacao !== "Operando" && `<em>${esc(e.situacao)}${e.problema ? ": " + esc(e.problema) : ""}</em>`, e.novo && "<em>Novo, informado no RDO: confira</em>", e.desde && `desde ${fmtData(e.desde)}`].filter(Boolean).join(" · ") || "&nbsp;"}</span></button>
+  <button class="btn-sm" onclick="GO.abrirEquip('${esc(e.id)}',true)">Mover</button></div>`;
 
+function opcoesLocal(sel) {
+  const abertas = S.obras.filter(o => !o.legado && (o.situacao !== "concluida" || o.id === sel)), g = new Map();
+  for (const o of abertas) { const c = clienteDaObra(o) || "Sem cliente informado"; g.set(c, [...(g.get(c) || []), o]); }
+  return `${sel === "" ? `<option value="">Escolha…</option>` : ""}<option value="escritorio" ${sel === "escritorio" ? "selected" : ""}>Escritório (reserva)</option>` +
+    [...g].sort((a, b) => a[0].localeCompare(b[0], "pt-BR")).map(([c, l]) => `<optgroup label="${esc(c)}">${l.map(o => `<option value="${esc(o.id)}" ${o.id === sel ? "selected" : ""}>${esc(o.nome)}</option>`).join("")}</optgroup>`).join("");
+}
+/** Cadastro, edição e mudança de lugar. id vazio = equipamento novo. */
+function abrirEquip(id, mover = false, local = "escritorio") {
+  const e = S.equip.find(x => x.id === id) || { nome: "", codigo: "", qtd: 1, local, situacao: "Operando", problema: "", obs: "", desde: hojeISO() };
+  const n = Number(e.qtd) || 1, conhecido = e.local === "escritorio" || S.obras.some(o => o.id === e.local) ? e.local : "";
+  abrirModal({ titulo: id ? (mover ? "Mover equipamento" : "Equipamento") : "Novo equipamento", largura: "520px", corpo: mover ? `
+      <div class="fgf"><b>${esc(e.nome)}</b></div>
+      <div class="fgf"><label class="fl" for="eq-local">Para onde vai</label><select id="eq-local">${opcoesLocal(conhecido)}</select></div>
+      ${n > 1 ? `<div class="fgf"><label class="fl" for="eq-qmov">Quantos vão (tem ${n})</label><input id="eq-qmov" inputmode="numeric" value="${n}"></div>` : ""}
+      <div class="fgf"><label class="fl" for="eq-desde">Data da mudança</label><input type="date" id="eq-desde" value="${hojeISO()}"></div>` : `
+      <div class="fgf"><label class="fl" for="eq-nome">Equipamento *</label><input id="eq-nome" value="${esc(e.nome)}" placeholder="ex.: Betoneira 400 L"></div>
+      <div class="go-grid2"><div class="fgf"><label class="fl" for="eq-cod">Número ou placa</label><input id="eq-cod" value="${esc(e.codigo || "")}" placeholder="opcional"></div>
+        <div class="fgf"><label class="fl" for="eq-qtd">Quantidade</label><input id="eq-qtd" inputmode="numeric" value="${n}"></div>
+        <div class="fgf"><label class="fl" for="eq-local">Onde está</label><select id="eq-local">${opcoesLocal(conhecido)}</select></div>
+        <div class="fgf"><label class="fl" for="eq-desde">Desde</label><input type="date" id="eq-desde" value="${esc(e.desde || "")}"></div>
+        <div class="fgf"><label class="fl" for="eq-sit">Situação</label><select id="eq-sit">${["Operando", "Parado", "Com problema", "Em manutenção"].map(x => `<option ${x === (e.situacao || "Operando") ? "selected" : ""}>${x}</option>`).join("")}</select></div>
+        <div class="fgf"><label class="fl" for="eq-prob">Qual o problema</label><input id="eq-prob" value="${esc(e.problema || "")}" placeholder="se tiver"></div></div>
+      <div class="fgf"><label class="fl" for="eq-obs">Observação</label><input id="eq-obs" value="${esc(e.obs || "")}"></div>`,
+    rodape: `${id && !mover ? `<button class="btn-cancel" id="eq-del" style="margin-right:auto">Excluir</button>` : ""}<button class="btn-cancel" onclick="GO.fecharModal()">Cancelar</button><button class="btn-save" id="eq-ok">${mover ? "Mover" : "Salvar"}</button>` });
+  $("go-modal-box").querySelector(".go-fg").insertAdjacentHTML("beforeend", `<div class="go-erro" id="eq-err"></div>`);
+  const gravar = async (fn, msg) => { $("eq-ok").disabled = true; try { await mudarEquip(fn); fecharModal(); toast(msg); } catch (x) { $("eq-err").textContent = erroMsg(x); $("eq-ok").disabled = false; } };
+  $("eq-ok").onclick = () => {
+    const inteiro = v => { const x = parseNum(v); return Number.isInteger(x) && x > 0 ? x : null; }, erro = t => { $("eq-err").textContent = t; };
+    const loc = $("eq-local").value, desde = $("eq-desde").value || null;
+    if (!loc) return erro("Escolha onde o equipamento está.");
+    if (mover) {
+      if (loc === e.local) return erro("Ele já está nesse lugar.");
+      const q = n > 1 ? inteiro($("eq-qmov").value) : 1;
+      if (!q || q > n) return erro(`Informe de 1 a ${n}.`);
+      return gravar(l => l.flatMap(x => {
+        if (x.id !== id) return [x];
+        const { desfaz, novo, ...b } = x, tem = Number(b.qtd) || 1;
+        return q < tem ? [{ ...b, qtd: tem - q }, { ...b, id: doc(collection(C.db, "robo_config")).id, qtd: q, local: loc, desde }] : [{ ...b, local: loc, desde }];
+      }), "Equipamento movido");
+    }
+    const d = { nome: $("eq-nome").value.trim(), codigo: $("eq-cod").value.trim(), qtd: inteiro($("eq-qtd").value), local: loc, desde, situacao: $("eq-sit").value, problema: $("eq-prob").value.trim(), obs: $("eq-obs").value.trim() };
+    if (!d.nome) return erro("Informe o equipamento.");
+    if (!d.qtd) return erro("A quantidade precisa ser um número inteiro, de 1 para cima.");
+    if (d.situacao === "Operando") d.problema = "";
+    const novoId = doc(collection(C.db, "robo_config")).id;
+    gravar(l => id ? l.map(x => x.id === id ? { id, ...d } : x) : [...l, { id: novoId, ...d }], id ? "Equipamento salvo" : "Equipamento cadastrado");
+  };
+  if ($("eq-del")) $("eq-del").onclick = async () => {
+    if ((await perguntar("Excluir equipamento", `Excluir <b>${esc(e.nome)}</b> da lista da empresa? Os RDOs já feitos não mudam.`, { botao: "Excluir", perigo: true })) === null) return;
+    gravar(l => l.filter(x => x.id !== id), "Equipamento excluído");
+  };
+}
+const moverEquip = id => abrirEquip(id, true);
+
+function renderEquipamentos(el) {
+  const obras = S.obras.filter(o => !o.legado), ids = new Set(obras.map(o => o.id));
+  const perdidos = S.equip.filter(e => e.local !== "escritorio" && !ids.has(e.local)), nasObras = S.equip.filter(e => ids.has(e.local)), reserva = equipDe("escritorio");
+  const busca = S.ui.eqBusca || "", b = chaveEquip(busca), casa = e => !b || chaveEquip([e.nome, e.codigo, e.obs].join(" ")).includes(b);
+  const bloco = (t, sub, l) => { const v = l.filter(casa); return v.length ? `<section class="go-sec eq-b"><h3>${t} <span>${somaEquip(v)}</span></h3>${sub ? `<p>${sub}</p>` : ""}${v.map(linhaEquip).join("")}</section>` : ""; };
+  const porCliente = gruposRdo(obras).flatMap(g => g.obras.map(o => bloco(esc(g.nome), esc(o.nome) + (o.situacao === "concluida" ? " · obra concluída" : ""), equipDe(o.id))));
+  const corpo = [bloco("Falta dizer onde está", "Saíram da obra e ninguém informou o destino.", perdidos), bloco("Escritório", "Reserva", reserva), ...porCliente].join("");
+  el.innerHTML = `${topoRdo("equipamentos")}
+    <div class="ob-qs eq-qs">${[[somaEquip(S.equip), "equipamentos da empresa"], [somaEquip(nasObras), "em obras"], [somaEquip(reserva), "reserva no escritório"], [somaEquip(S.equip.filter(comProblema)), "com problema"]].map(([n, t]) => `<div class="ob-q"><b>${n}</b><span>${t}</span></div>`).join("")}</div>
+    <div class="go-toolbar"><input id="eq-busca" class="go-busca" placeholder="Buscar equipamento" aria-label="Buscar equipamento" value="${esc(busca)}"><button class="btn-new" onclick="GO.abrirEquip('')">+ Equipamento</button></div>
+    ${S.equip.length ? `<div class="eq-g">${corpo || `<p class="ob-nada">Nenhum equipamento com esse nome.</p>`}</div>` : `<div class="obra-vazio"><h3>Nenhum equipamento cadastrado</h3><p>Cadastre as máquinas e equipamentos da empresa e diga onde está cada um. O robô passa a perguntar deles todo dia.</p></div>`}`;
+  $("eq-busca").oninput = ev => { S.ui.eqBusca = ev.target.value; const p = ev.target.selectionStart; renderEquipamentos(el); $("eq-busca").focus(); $("eq-busca").setSelectionRange(p, p); };
+}
+
+// ---------- RDO por cliente ----------
+/** Agrupa as obras por cliente. Puro — testado separadamente. */
+export function gruposRdo(obras) {
+  const m = new Map();
+  for (const o of obras) {
+    if (o.legado) continue;
+    const nome = clienteDaObra(o), k = slugCliente(nome);
+    if (!m.has(k)) m.set(k, { chave: k, nome: nome || "Sem cliente informado", obras: [] });
+    m.get(k).obras.push(o);
+  }
+  return [...m.values()].sort((a, b) => (a.chave === "sem-cliente") - (b.chave === "sem-cliente") || a.nome.localeCompare(b.nome, "pt-BR"));
+}
+function soltarHub() { S.hub.unsub.forEach(u => u()); S.hub = { chave: null, unsub: [], por: new Map() }; }
+/** Assina os RDOs das obras mostradas. desde = só os recentes e os que esperam aprovação (tela dos clientes). */
+function assinarHub(obras, desde) {
+  const chave = [desde || "tudo", ...obras.map(o => o.id)].join("|");
+  if (S.hub.chave === chave) return;
+  soltarHub(); const hub = S.hub; hub.chave = chave;
+  for (const o of obras) {
+    const col = collection(C.db, "obras", o.id, "rdos"), partes = new Map();
+    const ouvir = (nome, q) => hub.unsub.push(onSnapshot(q, s => {
+      partes.set(nome, s.docs.map(d => ({ id: d.id, obraId: o.id, ...d.data() })));
+      hub.por.set(o.id, [...new Map([...partes.values()].flat().map(r => [r.id, r])).values()]);
+      if (S.hub === hub && !S.obraId && S.modoHub === "rdo" && !S.eq) desenhar();
+    }, e => { console.error("rdos", o.id, e); hub.por.set(o.id, []); }));
+    if (desde) { ouvir("recentes", query(col, where("data", ">=", desde))); ouvir("pendentes", query(col, where("status", "==", "enviado"))); }
+    else ouvir("todos", col);
+  }
+}
+const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"], MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const diaSem = iso => DIAS[new Date(iso + "T12:00").getDay()];
+const pessoasRdo = r => (r.maoDeObra || []).reduce((s, m) => s + (Number(m.qtd) || 0), 0);
+const contar = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+const linkRdo = r => `#rdo/${encodeURIComponent(r.obraId)}/rdo/${r.id}`;
+function topoRdo(aba) {
+  const admin = C.perfil() === "admin";
+  return `<div class="obras-intro go-intro"><div><h2>Relatório diário de obra</h2></div>${admin ? `<div class="go-acoes"><button class="btn-export" onclick="GO.roboWhatsapp()">Robô do WhatsApp</button></div>` : ""}</div>
+    ${admin ? `<nav class="rc-abas" aria-label="RDO"><a href="#rdo" class="${aba === "clientes" ? "on" : ""}">Clientes</a><a href="#rdo/equipamentos" class="${aba === "equipamentos" ? "on" : ""}">Equipamentos</a></nav>` : ""}`;
+}
+function renderRdoHub() {
+  const el = $("obras-lista"), grupos = gruposRdo(S.obras), g = S.cli && grupos.find(x => x.chave === S.cli);
+  if (S.eq) { soltarHub(); if (C.perfil() === "admin") return renderEquipamentos(el); el.innerHTML = `<div class="obra-vazio"><h3>Somente administradores</h3></div>`; return; }
+  if (S.cli) {
+    if (g) return renderRdoCliente(el, g);
+    el.innerHTML = `<div class="obra-vazio"><h3>Cliente não encontrado ou sem acesso</h3><p><a href="#rdo">Voltar para os clientes</a></p></div>`; return;
+  }
+  const hoje = hojeISO(), dias = [6, 5, 4, 3, 2, 1, 0].map(n => somaDias(hoje, -n));
+  const abertos = grupos.filter(x => x.obras.some(o => o.situacao !== "concluida")), prontos = grupos.filter(x => !abertos.includes(x));
+  assinarHub(abertos.flatMap(x => x.obras.filter(o => o.situacao !== "concluida")), dias[0]);
+  const rdos = [...S.hub.por.values()].flat().filter(r => r.status !== "cancelado");
+  const andamento = S.obras.filter(o => !o.legado && !o.demo && o.situacao === "em_andamento");
+  const feitos = andamento.filter(o => (S.hub.por.get(o.id) || []).some(r => r.data === hoje && ["enviado", "aprovado"].includes(r.status))).length;
+  const pend = rdos.filter(r => r.status === "enviado").sort((a, b) => b.data.localeCompare(a.data));
+  const nomeObra = id => (S.obras.find(o => o.id === id) || {}).nome || "";
+  const card = x => {
+    const obs = x.obras.filter(o => o.situacao !== "concluida"), eq = somaEquip(S.equip.filter(e => x.obras.some(o => o.id === e.local)));
+    return `<a class="rc" href="#rdo/~${x.chave}"><div class="ob-cl-n"><i aria-hidden="true">${esc(x.nome.charAt(0).toUpperCase())}</i><b>${esc(x.nome)}<small>${[contar(x.obras.length, "obra", "obras"), eq && contar(eq, "equipamento", "equipamentos")].filter(Boolean).join(" · ")}</small></b></div>
+      ${obs.map(o => { const l = S.hub.por.get(o.id) || [], h = l.find(r => r.data === hoje && r.status !== "cancelado");
+        return `<div class="rc-o"><div><span>${esc(o.nome)}</span>${h ? chipRdo(h.status) : o.situacao === "em_andamento" ? `<span class="go-chip r-rascunho">Sem RDO hoje</span>` : `<span class="go-sit s-${o.situacao}">${esc(SITUACOES_OBRA[o.situacao])}</span>`}</div>
+        ${o.situacao === "em_andamento" ? `<div class="rc-s" role="img" aria-label="RDOs dos últimos 7 dias: ${dias.filter(d => l.some(r => r.data === d && r.status !== "cancelado")).length}">${dias.map(d => { const r = l.find(y => y.data === d && y.status !== "cancelado"); return `<i class="${r ? "d-" + r.status : ""}" title="${fmtData(d)}: ${r ? STATUS_RDO[r.status] : "sem RDO"}">${diaSem(d).charAt(0).toUpperCase()}</i>`; }).join("")}</div>` : ""}</div>`; }).join("")}
+      <div class="obra-go">Ver relatórios →</div></a>`;
+  };
+  el.innerHTML = `${topoRdo("clientes")}
+    ${grupos.length ? `<div class="ob-qs"><div class="ob-q"><b>${feitos}<small> de ${andamento.length}</small></b><span>RDOs de hoje</span></div><div class="ob-q"><b>${pend.length}</b><span>aguardando aprovação</span></div><div class="ob-q"><b>${abertos.filter(x => x.chave !== "sem-cliente").length}</b><span>clientes com obra aberta</span></div></div>
+    ${pend.length ? `<section class="go-sec"><h3>Aguardando aprovação</h3><div class="rc-p">${pend.slice(0, 6).map(r => `<a href="${linkRdo(r)}"><b>${fmtData(r.data)}</b><span>${esc(nomeObra(r.obraId))}</span><span class="go-muted">${contar(pessoasRdo(r), "pessoa", "pessoas")} · ${contar((r.fotos || []).length, "foto", "fotos")}</span></a>`).join("")}</div>${pend.length > 6 ? `<p class="go-muted">E mais ${pend.length - 6}, dentro de cada cliente.</p>` : ""}</section>` : ""}
+    <div class="obras-grid rc-g">${abertos.map(card).join("")}</div>
+    ${prontos.length ? `<details class="go-mais ob-sec"><summary>Clientes com obras concluídas <span>${prontos.length}</span></summary><div class="obras-grid rc-g">${prontos.map(card).join("")}</div></details>` : ""}`
+    : `<div class="obra-vazio"><h3>Nenhuma obra ${C.perfil() === "admin" ? "cadastrada" : "liberada para você"}</h3><p>${C.perfil() === "admin" ? "Cadastre a primeira em Gestão de Obras." : "Peça a um administrador para incluir seu usuário na equipe da obra."}</p></div>`}`;
+}
+function renderRdoCliente(el, g) {
+  assinarHub(g.obras);
+  const admin = C.perfil() === "admin", hoje = hojeISO(), ids = g.obras.map(o => o.id);
+  if (!ids.includes(S.ui.rdoObra)) S.ui.rdoObra = "";
+  const so = S.ui.rdoObra, filtro = S.ui.rdoFiltro || "", varias = g.obras.length > 1;
+  const podeEm = o => capacidades(papelNaObra(o, uid(), C.perfil())).registrar, reg = g.obras.filter(o => o.situacao !== "concluida" && podeEm(o));
+  const pronto = ids.every(i => S.hub.por.has(i));
+  const todos = ids.flatMap(i => S.hub.por.get(i) || []).filter(r => !so || r.obraId === so).sort((a, b) => b.data.localeCompare(a.data));
+  const lista = todos.filter(r => !filtro || r.status === filtro), limite = S.ui.rdoLimite || 40;
+  const nomeObra = id => g.obras.find(o => o.id === id).nome;
+  let mes = "";
+  const item = r => {
+    const m = r.data.slice(0, 7), cab = m !== mes ? `<h4 class="rc-m">${MESES[+m.slice(5) - 1]} de ${m.slice(0, 4)}</h4>` : ""; mes = m;
+    const fotos = (r.fotos || []).filter(f => f.thumb), av = [...(r.materiais || []).filter(x => x.urgente).map(x => `Material urgente: ${x.item}`), ...(r.equipMov || []).map(x => `${MOV_EQUIP[x.tipo] || ""}: ${x.nome}`), r.ocorrencias, r.impedimentos].filter(Boolean);
+    return `${cab}<a class="rc-r" href="${linkRdo(r)}"><div class="rc-d"><b>${r.data.slice(8)}</b><span>${diaSem(r.data)}</span></div>
+      <div class="rc-i"><div class="rc-t">${varias ? `<b>${esc(nomeObra(r.obraId))}</b>` : ""}${chipRdo(r.status)}</div>
+        <p>${esc((r.atividades || []).map(a => a.descricao).filter(Boolean).join(" · ") || "Nenhuma atividade informada")}</p>
+        <span class="go-muted">${[contar(pessoasRdo(r), "pessoa", "pessoas"), [r.clima?.manha, r.clima?.tarde].filter(Boolean).join(" / "), esc(r.autorNome || "")].filter(Boolean).join(" · ")}</span>
+        ${av.length ? `<span class="rc-av">${esc(av[0])}${av.length > 1 ? ` (+${av.length - 1})` : ""}</span>` : ""}</div>
+      ${fotos.length ? `<div class="rc-f">${fotos.slice(0, 3).map(f => `<img src="${f.thumb}" alt="">`).join("")}${fotos.length > 3 ? `<span>+${fotos.length - 3}</span>` : ""}</div>` : ""}</a>`;
+  };
+  const eqs = g.obras.map(o => [o, equipDe(o.id)]).filter(x => x[1].length), abertas = g.obras.filter(o => o.situacao !== "concluida");
+  // não redesenha por cima de quem está escolhendo data ou obra
+  const antes = { d: $("rdo-nova-data") && $("rdo-nova-data").value, o: $("rdo-nova-obra") && $("rdo-nova-obra").value };
+  el.innerHTML = `<div class="rc-h"><a class="obra-voltar" href="#rdo">‹ Clientes</a><h2>${esc(g.nome)}</h2>${g.chave === "sem-cliente" && admin ? `<p class="ob-nada">Informe o cliente em Gestão de Obras: ${g.obras.map(o => `<a href="#acompanhamento/${encodeURIComponent(o.id)}/cadastro">${esc(o.nome)}</a>`).join(", ")}.</p>` : `<p class="ob-nada">${g.obras.map(o => esc(o.nome)).join(" · ")}</p>`}</div>
+    <div class="rc-2${admin ? "" : " rc-1"}"><div>
+      <div class="go-toolbar">${reg.length ? `<div class="go-novo-rdo">${reg.length > 1 ? `<select id="rdo-nova-obra" aria-label="Obra">${reg.map(o => `<option value="${esc(o.id)}" ${(antes.o || so) === o.id ? "selected" : ""}>${esc(o.nome)}</option>`).join("")}</select>` : `<input type="hidden" id="rdo-nova-obra" value="${esc(reg[0].id)}">`}<input type="date" id="rdo-nova-data" aria-label="Data do relatório" value="${antes.d || hoje}" max="${hoje}"><button class="btn-new" onclick="GO.novoRdo()">+ Novo RDO</button></div>` : ""}<span class="go-flex"></span>
+        ${varias ? `<select id="rdo-f-obra" aria-label="Filtrar por obra"><option value="">Todas as obras</option>${g.obras.map(o => `<option value="${esc(o.id)}" ${so === o.id ? "selected" : ""}>${esc(o.nome)}</option>`).join("")}</select>` : ""}
+        <select id="rdo-filtro" aria-label="Filtrar por situação"><option value="">Todas as situações</option>${Object.entries(STATUS_RDO).map(([k, v]) => `<option value="${k}" ${filtro === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+      <div class="rc-l">${!pronto ? `<div class="go-carregando">Carregando…</div>` : lista.length ? lista.slice(0, limite).map(item).join("") + (lista.length > limite ? `<button class="btn-export" id="rdo-mais">Mostrar mais ${Math.min(40, lista.length - limite)}</button>` : "") : `<div class="obra-vazio"><h3>Nenhum relatório${filtro || so ? " neste filtro" : ""}</h3></div>`}</div></div>
+    ${admin ? `<aside class="go-sec eq-b"><h3>Equipamentos neste cliente <span>${somaEquip(eqs.flatMap(x => x[1]))}</span></h3>${eqs.map(([o, l]) => `${varias ? `<p>${esc(o.nome)}</p>` : ""}${l.map(linhaEquip).join("")}`).join("") || `<p>Nenhum equipamento cadastrado aqui.</p>`}
+      <div class="eq-a">${abertas.length ? `<button class="btn-sm" onclick="GO.abrirEquip('',false,'${esc(so || abertas[0].id)}')">+ Equipamento</button>` : ""}<a href="#rdo/equipamentos">Ver todos da empresa</a></div></aside>` : ""}</div>`;
+  $("rdo-filtro").onchange = e => filtroRdo(e.target.value);
+  if ($("rdo-f-obra")) $("rdo-f-obra").onchange = e => { S.ui.rdoObra = e.target.value; desenhar(); };
+  if ($("rdo-mais")) $("rdo-mais").onclick = () => { S.ui.rdoLimite = limite + 40; desenhar(); };
+}
+function filtroRdo(v) { S.ui.rdoFiltro = v; desenhar(); }
+
+/** Cria (ou abre) o RDO do dia da obra escolhida na página do cliente. */
 async function novoRdo() {
-  const data = $("rdo-nova-data").value;
+  const data = $("rdo-nova-data").value, obraId = $("rdo-nova-obra").value;
   if (!data) { toast("Escolha a data"); return; }
   if (data > hojeISO()) { toast("Não é possível criar RDO de data futura"); return; }
-  const destino = `#rdo/${encodeURIComponent(S.obraId)}/rdo/${data}`;
-  if (S.rdos.some(r => r.id === data)) { location.hash = destino; return; }
-  const anterior = S.rdos.filter(r => r.data < data && r.status !== "cancelado")[0];
+  const destino = `#rdo/${encodeURIComponent(obraId)}/rdo/${data}`, rdos = S.hub.por.get(obraId) || [];
+  if (rdos.some(r => r.id === data)) { location.hash = destino; return; }
+  const anterior = rdos.filter(r => r.data < data && r.status !== "cancelado").sort((a, b) => b.data.localeCompare(a.data))[0];
+  const daObra = S.equip.filter(e => e.local === obraId);
+  const ref = doc(C.db, "obras", obraId, "rdos", data);
   try {
     await runTransaction(C.db, async tx => {
-      const s = await tx.get(R("rdos", data));
+      const s = await tx.get(ref);
       if (s.exists()) return;
-      tx.set(R("rdos", data), {
+      tx.set(ref, {
         data, status: "rascunho", versao: 0,
         clima: { manha: "Bom", tarde: "Bom", noite: "", condicao: "praticavel", impacto: "", horasParadas: 0 },
         maoDeObra: anterior ? (anterior.maoDeObra || []).map(m => ({ ...m })) : [],
-        equipamentos: anterior ? (anterior.equipamentos || []).map(m => ({ ...m })) : [],
+        equipamentos: daObra.length ? equipParaRdo(daObra) : anterior ? (anterior.equipamentos || []).map(m => ({ ...m })) : [], equipMov: [],
         atividades: [], ocorrencias: "", impedimentos: "", observacoes: "", fotos: [], lancamentos: [],
         autorUid: uid(), autorNome: meuNome(), criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(),
         eventos: [{ acao: "criar", porUid: uid(), porNome: meuNome(), emISO: new Date().toISOString() }]
       });
-      regHist(tx, S.obraId, { alvoTipo: "rdo", alvoId: data, acao: "criar", resumo: `RDO de ${fmtData(data)} criado` });
+      regHist(tx, obraId, { alvoTipo: "rdo", alvoId: data, acao: "criar", resumo: `RDO de ${fmtData(data)} criado` });
     });
     location.hash = destino;
   } catch (e) { toast(erroMsg(e)); }
 }
+const raizCliente = () => { const o = obraAtual(); return o ? "#rdo/~" + slugCliente(clienteDaObra(o)) : "#rdo"; };
 
 function abrirRdoEditor(id) {
   const r = S.rdos.find(x => x.id === id);
-  if (!r) { $("obra-corpo").innerHTML = `<div class="obra-vazio"><h3>Relatório de ${fmtData(id)} não encontrado</h3><p><a href="#rdo/${encodeURIComponent(S.obraId)}/rdo">Voltar à lista</a></p></div>`; return; }
+  if (!r) { $("obra-corpo").innerHTML = `<div class="obra-vazio"><h3>Relatório de ${fmtData(id)} não encontrado</h3><p><a href="${raizCliente()}">Voltar aos relatórios</a></p></div>`; return; }
   if (!S.rdoEd || S.rdoEd.id !== id || !S.rdoEd.dirty) S.rdoEd = { id, dirty: false, v: copiaSemTs(r) };
   desenharRdoEditor();
 }
@@ -1557,18 +1779,18 @@ function desenharRdoEditor() {
       ${info ? `<div class="go-ativ-i">${info}</div>` : ""}</div>`;
   }).join("");
   const eventos = (r.eventos || []).slice().reverse();
-  const base = `#rdo/${encodeURIComponent(S.obraId)}/rdo`;
+  const base = raizCliente(), ob = obraAtual();
   $("obra-corpo").innerHTML = `
   <div class="go-rdo-head">
-    <a class="obra-voltar" href="${base}">‹ Relatórios</a>
-    <div class="go-rdo-titulo">RDO de ${fmtData(r.data)} ${chipRdo(r.status)} ${r.versao ? `<span class="go-muted">versão aprovada ${r.versao}</span>` : ""}${String(r.origem || "").includes("whatsapp") ? ` <span class="go-chip go-wa" title="Montado pelo robô a partir das mensagens do encarregado">🤖 via WhatsApp</span>` : ""}</div>
+    <a class="obra-voltar" href="${base}">‹ ${esc(clienteDaObra(ob) || "Relatórios")}</a>
+    <div class="go-rdo-titulo"><small>${esc(ob.nome)}${ob.demo ? " · DEMONSTRAÇÃO" : ""}</small>RDO de ${fmtData(r.data)} ${chipRdo(r.status)} ${r.versao ? `<span class="go-muted">versão aprovada ${r.versao}</span>` : ""}${String(r.origem || "").includes("whatsapp") ? ` <span class="go-chip go-wa" title="Montado pelo robô a partir das mensagens do encarregado">via WhatsApp</span>` : ""}</div>
     <span class="go-flex"></span>
-    <button class="btn-export" onclick="GO.pdfRdo()">⬇️ PDF</button>
+    <button class="btn-export" onclick="GO.pdfRdo()">Baixar PDF para assinar</button>
   </div>
   ${r.status === "aprovado" ? `<div class="go-ok-box">Aprovado por ${esc(r.aprovadorNome || "—")} em ${fmtDataHora(r.aprovadoEm)}. A produção deste relatório já está nas tarefas. ${P.gerir ? "Para corrigir, use “Reabrir para correção” — os lançamentos são estornados e o histórico fica guardado." : ""}</div>` : ""}
   ${r.status === "cancelado" ? `<div class="go-alerta-box">Relatório cancelado. Nada dele conta nas tarefas.</div>` : ""}
   <div class="go-cols">
-    <section class="go-sec"><h3>☁️ Condições climáticas</h3>
+    <section class="go-sec"><h3>Condições climáticas</h3>
       <div class="go-grid3">
         <div class="fgf"><label class="fl">Manhã</label><select data-k="clima.manha" ${dis}>${opt(["", ...CLIMA], r.clima?.manha)}</select></div>
         <div class="fgf"><label class="fl">Tarde</label><select data-k="clima.tarde" ${dis}>${opt(["", ...CLIMA], r.clima?.tarde)}</select></div>
@@ -1578,47 +1800,56 @@ function desenharRdoEditor() {
       </div>
       <div class="fgf"><label class="fl">Impacto na execução</label><input data-k="clima.impacto" value="${esc(r.clima?.impacto || "")}" placeholder="ex.: chuva às 14h suspendeu a concretagem" ${dis}></div>
     </section>
-    <section class="go-sec"><h3>👷 Mão de obra <span class="go-muted">(${totMo} pessoas)</span></h3>
+    <section class="go-sec"><h3>Mão de obra <span class="go-muted">(${totMo} pessoas)</span></h3>
       ${(r.maoDeObra || []).map((m, i) => `<div class="go-linha3"><input data-k="maoDeObra.${i}.funcao" list="go-funcoes" value="${esc(m.funcao || "")}" placeholder="Função" ${dis}>
         <input data-k="maoDeObra.${i}.empresa" value="${esc(m.empresa || "")}" placeholder="Própria / empreiteira" ${dis}>
         <input data-k="maoDeObra.${i}.qtd" inputmode="numeric" value="${esc(m.qtd ?? "")}" placeholder="Qtd" class="go-qtd" ${dis}>
         ${E ? `<button class="card-btn del" onclick="GO.rdoRemover('maoDeObra',${i})">🗑</button>` : ""}</div>`).join("") || '<div class="go-muted">Nenhum registro.</div>'}
       <datalist id="go-funcoes">${FUNCOES.map(f => `<option value="${f}">`).join("")}</datalist>
       ${E ? `<button class="btn-sm" onclick="GO.rdoIncluir('maoDeObra')">+ Função</button>` : ""}
-      <h3 style="margin-top:14px">🚜 Equipamentos</h3>
-      ${(r.equipamentos || []).map((m, i) => `<div class="go-linha3"><input data-k="equipamentos.${i}.nome" value="${esc(m.nome || "")}" placeholder="Equipamento" ${dis}>
-        <select data-k="equipamentos.${i}.situacao" ${dis}>${opt(["Operando", "Parado", "Em manutenção"], m.situacao)}</select>
-        <input data-k="equipamentos.${i}.qtd" inputmode="numeric" value="${esc(m.qtd ?? "")}" placeholder="Qtd" class="go-qtd" ${dis}>
-        ${E ? `<button class="card-btn del" onclick="GO.rdoRemover('equipamentos',${i})">🗑</button>` : ""}</div>`).join("") || '<div class="go-muted">Nenhum registro.</div>'}
-      ${E ? `<button class="btn-sm" onclick="GO.rdoIncluir('equipamentos')">+ Equipamento</button>` : ""}
     </section>
   </div>
-  <section class="go-sec"><h3>🔨 Atividades realizadas</h3>
+  <section class="go-sec"><h3>Máquinas e equipamentos</h3>
+    <div class="go-cols go-eq2"><div><div class="go-sub">Na obra hoje</div>
+      ${(r.equipamentos || []).map((m, i) => `<div class="go-linha3"><input data-k="equipamentos.${i}.nome" list="go-equips" value="${esc(m.nome || "")}" placeholder="Equipamento" aria-label="Equipamento" ${dis}>
+        <select data-k="equipamentos.${i}.situacao" aria-label="Situação" ${dis}>${opt([...new Set(["Operando", "Parado", "Com problema", "Em manutenção", m.situacao || "Operando"])], m.situacao)}</select>
+        <input data-k="equipamentos.${i}.qtd" inputmode="numeric" value="${esc(m.qtd ?? "")}" placeholder="Qtd" aria-label="Quantidade" class="go-qtd" ${dis}>
+        ${E ? `<button class="card-btn del" title="Remover" onclick="GO.rdoRemover('equipamentos',${i})">🗑</button>` : ""}</div>`).join("") || '<div class="go-muted">Nenhum registro.</div>'}
+      ${E ? `<button class="btn-sm" onclick="GO.rdoIncluir('equipamentos')">+ Equipamento</button>` : ""}</div>
+    <div><div class="go-sub">O que mudou hoje</div>
+      ${(r.equipMov || []).map((m, i) => `<div class="go-linha-mv"><select data-k="equipMov.${i}.tipo" aria-label="O que aconteceu" ${dis}>${Object.entries(MOV_EQUIP).map(([k, v]) => `<option value="${k}" ${m.tipo === k ? "selected" : ""}>${v}</option>`).join("")}</select>
+        <input data-k="equipMov.${i}.nome" list="go-equips" value="${esc(m.nome || "")}" placeholder="Equipamento" aria-label="Equipamento" ${dis}>
+        <input data-k="equipMov.${i}.obs" value="${esc(m.obs || "")}" placeholder="Detalhe (ex.: motor não liga)" aria-label="Detalhe" ${dis}>
+        ${E ? `<button class="card-btn del" title="Remover" onclick="GO.rdoRemover('equipMov',${i})">🗑</button>` : ""}</div>`).join("") || '<div class="go-muted">Nada chegou, saiu ou deu problema.</div>'}
+      ${E ? `<button class="btn-sm" onclick="GO.rdoIncluir('equipMov')">+ Mudança</button><div class="go-dica">Ao aprovar, a lista de equipamentos da empresa é atualizada.</div>` : ""}</div></div>
+    <datalist id="go-equips">${[...new Set(S.equip.map(e => e.nome))].map(n => `<option value="${esc(n)}">`).join("")}</datalist>
+  </section>
+  <section class="go-sec"><h3>Atividades realizadas</h3>
     ${ativ || '<div class="go-muted">Nenhuma atividade registrada.</div>'}
     ${E ? `<div class="go-picker"><input id="rdo-busca-tarefa" placeholder="🔎 Vincular tarefa: digite o código ou a descrição" autocomplete="off"><div id="rdo-sug" class="go-sug"></div></div>
       <button class="btn-sm" onclick="GO.rdoIncluir('atividades')">+ Atividade sem tarefa vinculada</button>` : ""}
   </section>
-  <section class="go-sec"><h3>📦 Material solicitado</h3>
+  <section class="go-sec"><h3>Material solicitado</h3>
     ${(r.materiais || []).map((m, i) => `<div class="go-linha3"><input data-k="materiais.${i}.item" value="${esc(m.item || "")}" placeholder="Material" ${dis}>
       <input data-k="materiais.${i}.quantidade" value="${esc(m.quantidade || "")}" placeholder="Quantidade (ex.: 10 sacos)" ${dis}>
       <select data-k="materiais.${i}.urgente" ${dis}><option value="Não">Normal</option><option value="Sim" ${m.urgente === true || m.urgente === "Sim" ? "selected" : ""}>⚠️ Urgente</option></select>
       ${E ? `<button class="card-btn del" onclick="GO.rdoRemover('materiais',${i})">🗑</button>` : ""}</div>`).join("") || '<div class="go-muted">Nenhum pedido.</div>'}
     ${E ? `<button class="btn-sm" onclick="GO.rdoIncluir('materiais')">+ Material</button>` : ""}
-    <div class="fgf" style="margin-top:10px"><label class="fl">📅 Para amanhã (material, gente, liberação)</label><textarea data-k="amanha" ${dis}>${esc(r.amanha || "")}</textarea></div>
+    <div class="fgf" style="margin-top:10px"><label class="fl">Para amanhã (material, gente, liberação)</label><textarea data-k="amanha" ${dis}>${esc(r.amanha || "")}</textarea></div>
   </section>
   <div class="go-cols">
-    <section class="go-sec"><h3>⚠️ Ocorrências e impedimentos</h3>
+    <section class="go-sec"><h3>Ocorrências e impedimentos</h3>
       <div class="fgf"><label class="fl">Ocorrências</label><textarea data-k="ocorrencias" ${dis}>${esc(r.ocorrencias || "")}</textarea></div>
       <div class="fgf"><label class="fl">Impedimentos</label><textarea data-k="impedimentos" ${dis}>${esc(r.impedimentos || "")}</textarea></div>
       <div class="fgf"><label class="fl">Observações gerais</label><textarea data-k="observacoes" ${dis}>${esc(r.observacoes || "")}</textarea></div>
     </section>
-    <section class="go-sec"><h3>📷 Fotos e anexos <span class="go-muted">(${(r.fotos || []).length})</span></h3>
+    <section class="go-sec"><h3>Fotos e anexos <span class="go-muted">(${(r.fotos || []).length})</span></h3>
       <div class="go-fotos">${(r.fotos || []).map((f, i) => `<div class="go-foto">${f.thumb ? `<img src="${f.thumb}" alt="" onclick="GO.baixarArquivo('${esc(f.id)}')">` : `<div class="go-foto-arq" onclick="GO.baixarArquivo('${esc(f.id)}')">📎<br>${esc(f.nome)}</div>`}
         <input data-k="fotos.${i}.legenda" value="${esc(f.legenda || "")}" placeholder="Legenda" ${dis}>${E ? `<button class="card-btn del" onclick="GO.rdoRemoverFoto(${i})">🗑</button>` : ""}</div>`).join("") || '<div class="go-muted">Nenhuma foto.</div>'}</div>
       ${E ? `<label class="btn-sm go-upload">📷 Incluir fotos ou anexos<input type="file" multiple accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx" onchange="GO.rdoFotos(this)"></label><div class="go-dica">Fotos são reduzidas para até 1600 px. Anexos até 700 KB.</div>` : ""}
     </section>
   </div>
-  <section class="go-sec"><h3>✍️ Autoria e aprovação</h3>
+  <section class="go-sec"><h3>Autoria e aprovação</h3>
     <div class="go-resumo"><div>Autor: <b>${esc(r.autorNome || "—")}</b></div><div>Responsável pela aprovação: <b>${esc(r.aprovadorNome || "—")}</b>${r.aprovadoEm && fmtDataHora(r.aprovadoEm) !== "—" ? ` em ${fmtDataHora(r.aprovadoEm)}` : ""}</div></div>
     <div class="go-hist">${eventos.map(e => `<div class="go-hist-i"><div class="go-hist-h"><b>${esc(e.porNome || "—")}</b> · ${fmtDataHora(e.emISO)} · ${esc({ criar: "criou", salvar: "salvou", enviar: "enviou para aprovação", rascunho: "voltou para rascunho", devolver: "devolveu para correção", aprovar: "aprovou", reabrir: "reabriu para correção", cancelar: "cancelou" }[e.acao] || e.acao)}${e.versao ? ` (versão ${e.versao})` : ""}</div>${e.motivo ? `<div class="go-muted">Motivo: ${esc(e.motivo)}</div>` : ""}</div>`).join("")}</div>
   </section>
@@ -1657,7 +1888,7 @@ function rdoSet(path, valor) {
 function rdoIncluir(lista) {
   const v = S.rdoEd.v;
   v[lista] = v[lista] || [];
-  v[lista].push(lista === "maoDeObra" ? { funcao: "", empresa: "Própria", qtd: "" } : lista === "equipamentos" ? { nome: "", situacao: "Operando", qtd: 1 }
+  v[lista].push(lista === "maoDeObra" ? { funcao: "", empresa: "Própria", qtd: "" } : lista === "equipamentos" ? { nome: "", situacao: "Operando", qtd: 1 } : lista === "equipMov" ? { tipo: "chegou", nome: "", obs: "" }
     : lista === "materiais" ? { item: "", quantidade: "", urgente: false } : { itemId: null, descricao: "", obs: "" });
   S.rdoEd.dirty = true; desenharRdoEditor();
 }
@@ -1716,6 +1947,7 @@ function normalizarRdo(v) {
       impacto: (v.clima?.impacto || "").trim(), horasParadas: num(v.clima?.horasParadas, "Horas paralisadas", { max: 24 }) ?? 0 },
     maoDeObra: (v.maoDeObra || []).filter(m => (m.funcao || "").trim() || m.qtd).map((m, i) => ({ funcao: (m.funcao || "").trim(), empresa: (m.empresa || "").trim(), qtd: num(m.qtd, `Mão de obra, linha ${i + 1}`, { inteiro: true }) ?? 0 })),
     equipamentos: (v.equipamentos || []).filter(m => (m.nome || "").trim()).map((m, i) => ({ nome: m.nome.trim(), situacao: m.situacao || "Operando", qtd: num(m.qtd, `Equipamento, linha ${i + 1}`, { inteiro: true }) ?? 1 })),
+    equipMov: (v.equipMov || []).filter(m => (m.nome || "").trim()).map(m => ({ tipo: MOV_EQUIP[m.tipo] ? m.tipo : "chegou", nome: m.nome.trim(), obs: String(m.obs || "").trim(), qtd: Number(m.qtd) > 0 ? Number(m.qtd) : null })),
     atividades: (v.atividades || []).filter(a => a.itemId || (a.descricao || "").trim()).map(a => {
       const rot = a.codigo ? `Atividade ${a.codigo}` : "Atividade";
       return { itemId: a.itemId || null, codigo: a.codigo || "", descricao: (a.descricao || "").trim(), unidade: a.unidade || "",
@@ -1774,7 +2006,7 @@ async function aprovarRdo() {
   if (ok === null) return;
   try {
     await aprovarRdoTx(S.obraId, ed.id);
-    toast("RDO aprovado — produção lançada");
+    toast(await aplicarEquipDoRdo(S.obraId, r));
   } catch (e) { console.error(e); err.textContent = erroMsg(e); }
 }
 export async function aprovarRdoTx(obraId, rdoId, ctx = { db: C.db, uid: uid(), nome: meuNome() }) {
@@ -1901,7 +2133,7 @@ async function excluirRdo() {
     await b.commit();
     for (const f of r.fotos || []) { const b2 = writeBatch(C.db); b2.delete(R("arquivos", f.id)); b2.commit().catch(() => {}); }
     S.rdoEd = null;
-    location.hash = `#rdo/${encodeURIComponent(S.obraId)}/rdo`;
+    location.hash = raizCliente();
   } catch (e) { $("rdo-err").textContent = erroMsg(e); }
 }
 
@@ -2145,29 +2377,27 @@ async function exportarPdf() {
   } catch (e) { toast(erroMsg(e)); }
 }
 async function pdfRdo() {
+  const bt = document.querySelector(".go-rdo-head .btn-export");
+  if (bt) bt.disabled = true;
   try {
-    const jsPDF = await libPdf(), o = obraAtual(), r = S.rdoEd.v;
-    const pdf = new jsPDF({ unit: "mm", format: "a4" });
-    pdf.setFontSize(13); pdf.text(`Relatório Diário de Obra — ${fmtData(r.data)}`, 12, 14);
-    pdf.setFontSize(9); pdf.setTextColor(80);
-    pdf.text(`${o.nome}${o.demo ? " (DEMONSTRAÇÃO — dados fictícios)" : ""} · Situação: ${STATUS_RDO[r.status]}${r.versao ? " (v" + r.versao + ")" : ""}`, 12, 20);
-    pdf.text(`Autor: ${r.autorNome || "—"} · Aprovação: ${r.aprovadorNome || "—"}${r.aprovadoEm ? " em " + fmtDataHora(r.aprovadoEm) : ""}`, 12, 25);
-    const cl = r.clima || {};
-    const tab = (y, head, body, opts = {}) => { pdf.autoTable({ startY: y, head: [head], body, margin: { left: 12, right: 12 }, styles: { fontSize: 8 }, headStyles: { fillColor: [33, 33, 79] }, ...opts }); return pdf.lastAutoTable.finalY + 4; };
-    let y = tab(30, ["Manhã", "Tarde", "Noite", "Condição", "Horas paralisadas", "Impacto"], [[cl.manha || "—", cl.tarde || "—", cl.noite || "—", CONDICAO[cl.condicao] || "—", fmtNum(cl.horasParadas || 0), cl.impacto || ""]]);
-    y = tab(y, ["Função", "Empresa", "Qtd."], (r.maoDeObra || []).map(m => [m.funcao, m.empresa, m.qtd]));
-    y = tab(y, ["Equipamento", "Situação", "Qtd."], (r.equipamentos || []).map(m => [m.nome, m.situacao, m.qtd]));
-    y = tab(y, ["Código", "Atividade", "Qtd. do dia", "Avanço após (%)", "Observação"], (r.atividades || []).map(a => [a.codigo || "", a.descricao, a.qtd ? `${fmtNum(parseNum(a.qtd))} ${a.unidade || ""}` : "", a.percentual !== "" && a.percentual != null ? fmtPct(parseNum(a.percentual)) : "", a.obs || ""]));
-    if ((r.materiais || []).length) y = tab(y, ["Material solicitado", "Quantidade", "Urgente"], r.materiais.map(m => [m.item, m.quantidade || "", m.urgente ? "Sim" : ""]));
-    for (const [t, v] of [["Para amanhã", r.amanha], ["Ocorrências", r.ocorrencias], ["Impedimentos", r.impedimentos], ["Observações", r.observacoes]]) if (v) { y = tab(y, [t], [[v]]); }
-    const fotos = (r.fotos || []).filter(f => f.thumb);
-    if (fotos.length) {
-      if (y > 230) { pdf.addPage(); y = 15; }
-      pdf.setFontSize(9); pdf.setTextColor(60); pdf.text("Fotos (miniaturas)", 12, y); y += 3;
-      fotos.forEach((f, i) => { const col = i % 4, x = 12 + col * 47; if (col === 0 && i) y += 40; if (y > 255) { pdf.addPage(); y = 15; } try { pdf.addImage(f.thumb, "JPEG", x, y, 44, 33); } catch (e) {} pdf.setFontSize(6.5); pdf.text((f.legenda || f.nome || "").slice(0, 40), x, y + 36); });
-    }
-    pdf.save(`rdo-${o.id}-${r.data}.pdf`);
-  } catch (e) { toast(erroMsg(e)); }
+    const [jsPDF, { montarPdfRdo }] = await Promise.all([libPdf(), import("./pdf-rdo.js")]);
+    const o = obraAtual(), bruto = S.rdoEd.v, { out, erros } = normalizarRdo(bruto);
+    if (erros.length) { toast(erros[0]); return; }
+    // foto em tamanho bom; se não der para ler, usa a miniatura
+    const fotos = (await Promise.all((bruto.fotos || []).filter(f => f.thumb).map(async f => {
+      let src = f.thumb;
+      try { const d = await getDoc(R("arquivos", f.id)); if (d.exists() && /^data:image/.test(d.data().dados || "")) src = d.data().dados; } catch (e) { console.warn("foto", e); }
+      return { src, legenda: f.legenda || "" };
+    })));
+    const pdf = await montarPdfRdo({
+      jsPDF, fotos, r: { ...bruto, ...out },
+      obra: { nome: o.nome, cliente: clienteDaObra(o), endereco: o.endereco || "", responsavel: o.responsavelNome || nomeUsuario(o.responsavelUid) || "", inicioPrev: o.inicioPrev, fimPrev: o.fimPrev, demo: !!o.demo },
+      situacao: { rascunho: "Rascunho", enviado: "Aguardando aprovação", aprovado: `Aprovado${bruto.aprovadoEm ? " em " + fmtDataHora(bruto.aprovadoEm) : ""}`, cancelado: "CANCELADO" }[bruto.status] || "",
+      fmt: { data: fmtData, num: fmtNum, pct: fmtPct, condicao: c => CONDICAO[c] || "Não informada", movimento: t => MOV_EQUIP[t] || t }
+    });
+    pdf.save(`RDO ${o.nome} ${fmtData(bruto.data).replace(/\//g, "-")}.pdf`.replace(/[\\/:*?"<>|]/g, " "));
+  } catch (e) { console.error(e); toast(erroMsg(e)); }
+  finally { if (bt) bt.disabled = false; }
 }
 
 // ---------------------------------------------------------------------
@@ -2661,7 +2891,7 @@ window.GO = {
   filtrarEtapa: id => { S.ui.etapa = id; },
   maisLinhas: () => { S.ui.limite += 600; renderLinhas(); },
   importar, modeloPlanilha, relatorioErros, exportarXlsx, exportarPdf, conferir,
-  novoRdo, filtroRdo, salvarRdo, aprovarRdo, reabrirRdo, cancelarRdo, excluirRdo, pdfRdo,
+  novoRdo, abrirEquip, moverEquip, filtroRdo, salvarRdo, aprovarRdo, reabrirRdo, cancelarRdo, excluirRdo, pdfRdo,
   rdoIncluir, rdoRemover, rdoVincular, rdoFotos, rdoRemoverFoto
 };
 
@@ -2672,7 +2902,7 @@ function injetarCss() {
   if ($("go-css")) return;
   const s = document.createElement("style"); s.id = "go-css";
   s.textContent = `
-.go-sec h3,.go-kpi b,.go-indic-v,.go-rdo-titulo,.go-rdo-data{font-family:Sora,Archivo,sans-serif;letter-spacing:-.015em}
+.go-sec h3,.go-kpi b,.go-indic-v,.go-rdo-titulo{font-family:Sora,Archivo,sans-serif;letter-spacing:-.015em}
 .go-chip.go-wa{background:#E7F8EE;color:#11684D}
 .go-robo-obras{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px}.go-robo-obras label{display:flex;align-items:center;gap:5px;cursor:pointer}
 .go-robo-c{margin-bottom:10px}
@@ -2788,13 +3018,29 @@ details.go-box summary{cursor:pointer}
 .go-leg{display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:#3A4060;margin-bottom:4px}.go-leg span{display:flex;align-items:center;gap:5px;white-space:nowrap}
 .go-tip{position:absolute;top:30px;background:#fff;border:1px solid #DCE3EC;border-radius:8px;padding:6px 9px;font-size:11.5px;box-shadow:0 4px 14px rgba(0,0,0,.1);pointer-events:none;line-height:1.5}
 .go-novo-rdo{display:flex;align-items:flex-end;gap:8px}.go-novo-rdo input{width:auto}.go-novo-rdo .fl{align-self:center}
-.go-rdo-lista{display:flex;flex-direction:column;gap:8px}
-.go-rdo-card{display:flex;align-items:center;gap:14px;background:#fff;border-radius:12px;padding:12px 16px;box-shadow:0 1px 4px rgba(0,0,0,.08);text-decoration:none;color:inherit}
-.go-rdo-card:hover{box-shadow:0 6px 16px rgba(0,0,0,.1)}
-.go-rdo-data{font-size:16px;font-weight:800;color:var(--vs-blue);min-width:100px}.go-rdo-data span{display:block;font-size:11px;color:#666D88;font-weight:600}
-.go-rdo-info{flex:1;display:flex;flex-direction:column;gap:3px}
 .go-rdo-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:#fff;border-radius:12px;padding:10px 16px;box-shadow:0 1px 4px rgba(0,0,0,.08);margin-bottom:10px}
-.go-rdo-titulo{font-size:15px;font-weight:800}
+.go-rdo-titulo{font-size:18px;font-weight:800}.go-rdo-titulo small{display:block;font:600 12.5px Archivo,sans-serif;letter-spacing:0;color:#535A77}
+.rc-abas{display:inline-flex;gap:4px;background:#fff;border:1px solid #E1E9F5;border-radius:12px;padding:4px;margin-bottom:16px}.rc-abas a{padding:9px 18px;border-radius:9px;font-size:14px;font-weight:600;color:#535A77;text-decoration:none}.rc-abas a:hover{background:#F1F5FB}.rc-abas a.on{background:var(--vs-blue);color:#fff}
+.ob-q b small{font-size:.5em;font-weight:700;letter-spacing:0}div.ob-q{cursor:default}
+.rc{display:flex;flex-direction:column;background:#fff;border-radius:16px;padding:18px 20px;box-shadow:0 1px 2px rgba(33,33,79,.05),0 8px 24px -12px rgba(33,33,79,.16);color:#21214F;text-decoration:none;transition:transform .15s,box-shadow .15s}.rc:hover{transform:translateY(-2px);box-shadow:0 14px 30px -12px rgba(33,33,79,.28)}.rc .ob-cl-n{font-size:16px}.rc .ob-cl-n small{display:block;font-size:12.5px;font-weight:400;color:#535A77;margin-top:2px}.rc .obra-go{margin-top:auto;padding-top:12px}
+.rc-o{border-top:1px solid #EDF1F7;padding:11px 0}.rc-o>div:first-child{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13.5px;font-weight:600}.rc-o .go-chip,.rc-o .go-sit{flex:none}
+.rc-s{display:flex;gap:5px;margin-top:9px}.rc-s i{flex:1;height:24px;border-radius:7px;background:#EEF2F8;color:#666D88;font:600 11px/24px Archivo,sans-serif;text-align:center}.rc-s .d-aprovado{background:#1D9E75;color:#fff}.rc-s .d-enviado{background:#FFD98A;color:#5C3D00}.rc-s .d-rascunho{background:#C9D6EA;color:#21214F}
+.rc-p a{display:flex;gap:14px;align-items:center;padding:9px 0;border-top:1px solid #EDF1F7;color:#21214F;text-decoration:none;font-size:13.5px}.rc-p a:first-child{border:0}.rc-p a span:nth-child(2){flex:1}.rc-p a:hover span:nth-child(2){text-decoration:underline}
+.rc-h{margin-bottom:14px}.rc-h h2{font:800 26px/1.2 Sora,Archivo,sans-serif;letter-spacing:-.025em;color:#21214F;margin:8px 0 4px}.rc-h p{margin:0}
+.rc-2{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}.rc-2.rc-1{grid-template-columns:minmax(0,1fr)}
+.rc-m{font:700 14px Sora,Archivo,sans-serif;color:#21214F;margin:18px 0 8px}.rc-m::first-letter{text-transform:uppercase}
+.rc-r{display:flex;gap:16px;align-items:center;background:#fff;border-radius:14px;padding:14px 18px;margin-bottom:8px;box-shadow:0 1px 2px rgba(33,33,79,.05),0 6px 18px -12px rgba(33,33,79,.16);color:#21214F;text-decoration:none}.rc-r:hover{box-shadow:0 12px 26px -12px rgba(33,33,79,.3)}
+.rc-d{flex:none;width:52px;text-align:center;background:#D4EEFF;border-radius:12px;padding:8px 0}.rc-d b{display:block;font:800 21px/1 Sora,Archivo,sans-serif}.rc-d span{font-size:12px;color:#43496B}
+.rc-i{flex:1;min-width:0}.rc-t{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px}.rc-i p{margin:4px 0;font-size:13.5px;color:#3A4060;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.rc-av{display:block;margin-top:4px;font-size:12.5px;font-weight:600;color:#9B4A00;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rc-f{display:flex;gap:6px;align-items:center;flex:none}.rc-f img{width:64px;height:52px;object-fit:cover;border-radius:9px}.rc-f span{font-size:12.5px;color:#535A77}
+.eq-qs{grid-template-columns:repeat(4,minmax(0,1fr))}.eq-g{columns:2;column-gap:16px}.eq-g .eq-b{break-inside:avoid;margin-bottom:16px}
+.eq-b h3{display:flex;justify-content:space-between;gap:10px;margin:0 0 4px}.eq-b h3 span{flex:none;font:700 13px/1 Archivo,sans-serif;letter-spacing:0;background:#E6EDF8;border-radius:20px;padding:5px 10px;align-self:center}.eq-b>p{margin:0 0 4px;font-size:13px;color:#535A77}
+.eq-l{display:flex;align-items:center;gap:10px;border-top:1px solid #EDF1F7;padding:4px 0}.eq-n{flex:1;min-width:0;background:none;border:0;text-align:left;padding:7px 0;font-family:inherit;color:#21214F;cursor:pointer}.eq-n b{display:block;font-size:14px}.eq-n b i{font-style:normal;font-weight:500;color:#535A77}.eq-n:hover b{text-decoration:underline}.eq-n span{font-size:12.5px;color:#535A77}.eq-n em{font-style:normal;font-weight:600;color:#9B4A00}.eq-ruim .eq-n em{color:#9B1C1C}
+.eq-a{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;font-size:13px}.eq-a a{color:var(--vs-blue)}
+.go-linha-mv{display:grid;grid-template-columns:140px 1fr 1.2fr 30px;gap:6px;margin-bottom:6px;align-items:center}.go-eq2{gap:26px}
+@media(max-width:980px){.rc-2{grid-template-columns:minmax(0,1fr)}.eq-g{columns:1}}
+@media(max-width:700px){.eq-qs{grid-template-columns:repeat(2,minmax(0,1fr))}.rc-r{flex-wrap:wrap;gap:12px;padding:12px 14px}.rc-i{flex:1 1 60%}.rc-f{width:100%;padding-left:64px;box-sizing:border-box}.go-linha-mv{grid-template-columns:1fr 1fr 30px}.go-linha-mv>:nth-child(3){grid-column:1/3;grid-row:2}.go-novo-rdo{flex-wrap:wrap;width:100%}.rc-abas{display:flex}.rc-abas a{flex:1;text-align:center}}
+
 .go-linha3{display:grid;grid-template-columns:1.4fr 1fr 70px 30px;gap:6px;margin-bottom:6px;align-items:center}
 .go-qtd{text-align:right}
 .go-ativ{border:1px solid #E8EDF4;border-radius:10px;padding:8px 10px;margin-bottom:8px}
@@ -2821,7 +3067,6 @@ details.go-box summary{cursor:pointer}
   .go-toolbar select{max-width:none;flex:1 1 45%}
   .go-linha3{grid-template-columns:1fr 70px 30px}.go-linha3>:nth-child(2){display:none}
   .go-indic{flex-direction:column;align-items:flex-start}
-  .go-rdo-card .obra-go{display:none}
 }`;
   document.head.appendChild(s);
 }

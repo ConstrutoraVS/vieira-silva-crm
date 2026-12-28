@@ -19,16 +19,22 @@ const CAMPOS_SCHEMA = {
       local: { type: "string", description: "Onde (ex.: '2º andar, consultório 3')" }, obs: { type: "string" } }, required: ["descricao"] } },
     materiais: { type: "array", description: "Material que está faltando ou que foi pedido", items: { type: "object", properties: {
       item: { type: "string" }, quantidade: { type: "string", description: "Com unidade, ex.: '10 sacos', '2 m³'" }, urgente: { type: "boolean" } }, required: ["item"] } },
+    equipamentos: { type: "array", description: "Só o que MUDOU hoje com máquinas e equipamentos: chegou, saiu, deu problema ou voltou a funcionar. Não liste os que continuam normais", items: { type: "object", properties: {
+      tipo: { type: "string", enum: ["chegou", "saiu", "problema", "resolvido"] },
+      nome: { type: "string", description: "Se for um dos equipamentos cadastrados na obra, copie o nome igual ao cadastro" },
+      qtd: { type: "integer", description: "Quantos, só se ele disse" },
+      obs: { type: "string", description: "O defeito, ou para onde foi / de onde veio, se disse" } }, required: ["tipo", "nome"] } },
     amanha: { type: "string", description: "O que precisa para amanhã (material, gente, liberação, visita)" },
     ocorrencias: { type: "string", description: "Acidente, visita, problema, entrega de material, algo fora do normal" },
     impedimentos: { type: "string", description: "O que impediu ou atrasou o serviço" },
     observacoes: { type: "string" },
     respondidos: { type: "object", description: "true quando o encarregado respondeu o item, inclusive com 'não', 'nada' ou 'nenhum'", properties: {
       efetivo: { type: "boolean" }, atividades: { type: "boolean" }, fotos: { type: "boolean", description: "true se disse que não tem foto ou não vai mandar" },
+      equipamentos: { type: "boolean", description: "true se respondeu sobre máquinas e equipamentos, inclusive dizendo que nada mudou" },
       materiais: { type: "boolean" }, amanha: { type: "boolean" } } },
     encerrar: { type: "boolean", description: "true se o encarregado disse que acabou, que é só isso, ou pediu para fechar o relatório" }
   },
-  required: ["efetivo", "climaManha", "climaTarde", "atividades", "materiais", "amanha", "ocorrencias", "respondidos", "encerrar"]
+  required: ["efetivo", "climaManha", "climaTarde", "atividades", "equipamentos", "materiais", "amanha", "ocorrencias", "respondidos", "encerrar"]
 };
 
 const SISTEMA_EXTRAIR = `Você monta o Relatório Diário de Obra (RDO) da Construtora Vieira & Silva, em Recife, a partir das mensagens que o encarregado da obra mandou hoje pelo WhatsApp (muitas são áudios transcritos automaticamente, com erros de transcrição e fala informal).
@@ -38,6 +44,7 @@ Regras:
 - Quando uma informação aparece mais de uma vez, vale a mais recente.
 - Clima: "sol", "tempo bom", "limpo" = Bom; "nublado", "fechado" = Nublado; "garoa", "chuvisco", "chuva fraca" = Chuva fraca; "chuva forte", "temporal", "parou tudo por chuva" = Chuva forte; se não deu pra trabalhar por causa do tempo = Impraticável. Se disse um tempo só para o dia todo, use para manhã e tarde.
 - Material é urgente se o encarregado disse urgente, que acabou, ou que o serviço vai parar sem ele.
+- Equipamento é máquina ou ferramenta de obra (betoneira, compactador, andaime, martelete, gerador, serra). Cimento, areia, tinta e outros insumos são material, não equipamento. Equipamento que falta ou foi pedido vai em materiais.
 - Escreva as descrições em português correto e claro, como num relatório técnico de obra.
 - Se o encarregado disse que hoje não teve serviço nessa obra, marque encerrar = true e escreva "Sem serviço hoje" em observacoes.
 - "[foto]" indica que ele mandou uma foto; o texto depois de [foto] é a legenda.
@@ -58,9 +65,9 @@ export function criarIA({ apiKey = process.env.ANTHROPIC_API_KEY, cliente } = {}
   }
   return {
     /** Extrai os campos do RDO de todas as mensagens do dia. */
-    async extrair({ obraNome, encarregado, mensagens }) {
+    async extrair({ obraNome, encarregado, mensagens, equipamentos = [] }) {
       const linhas = mensagens.map(m => `[${m.hora || ""}] ${m.deRobo ? "[ROBÔ]" : `[${m.tipo === "audio" ? "áudio" : m.tipo}]`} ${m.texto || ""}`).join("\n");
-      return chamarFerramenta(SISTEMA_EXTRAIR, `Obra: ${obraNome}\nEncarregado: ${encarregado}\n\nMensagens de hoje:\n${linhas}`, "registrar_rdo", CAMPOS_SCHEMA);
+      return chamarFerramenta(SISTEMA_EXTRAIR, `Obra: ${obraNome}\nEncarregado: ${encarregado}\nEquipamentos cadastrados nesta obra: ${[...new Set(equipamentos.map(e => e.nome))].join("; ") || "nenhum"}\n\nMensagens de hoje:\n${linhas}`, "registrar_rdo", CAMPOS_SCHEMA);
     },
     /** Aplica a correção pedida pelo gestor no RDO. */
     async corrigir({ rdo, correcao }) {
