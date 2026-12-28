@@ -3409,6 +3409,7 @@ async function roboWhatsapp() {
     <div class="go-robo-bv">
       ${c.id && !c.novo ? `<button class="btn-sm" type="button" data-bv="${esc(c.id)}">👋 ${c.boasVindasEm ? "Reenviar" : "Enviar"} boas-vindas</button>` : ""}
       <span class="go-dica" data-bv-status="${esc(c.id || "")}">${statusBoasVindas(c)}</span>
+      <button class="btn-sm go-robo-x" type="button" data-excluir="${i}">Excluir contato</button>
     </div>
     <div class="go-dica">
       ${c.ultimaEntradaEm ? `Última mensagem: ${fmtDataHora(c.ultimaEntradaEm)}` : ""}
@@ -3459,6 +3460,23 @@ async function roboWhatsapp() {
       st.textContent = statusBoasVindas(c.boasVindasAtendido ? c : { ...c, boasVindasPedidoEm: pedido });
     } catch (e) { st.textContent = "⚠️ " + erroMsg(e); }
     b.disabled = false;
+  });
+  $("robo-lista").addEventListener("click", async ev => {
+    const b = ev.target.closest("[data-excluir]"); if (!b) return;
+    lerLista();   // guarda o que já foi digitado nos outros contatos
+    const c = contatos[+b.dataset.excluir]; if (!c) return;
+    const tirar = () => { contatos.splice(contatos.indexOf(c), 1); desenharLista(); };
+    if (!c.id) { tirar(); return; }   // ainda não foi salvo
+    const chama = x => x !== c && x.id && x.ativo !== false && x.papel !== "gestor";
+    const sem = c.papel === "gestor" || c.ativo === false ? [] : obras.filter(o => (c.obras || []).includes(o.id) && !contatos.some(x => chama(x) && (x.obras || []).includes(o.id)));
+    const usuario = c.uid && S.usuarios.find(u => u.id === c.uid);
+    const ok = await perguntar("Excluir contato", `Excluir <b>${esc(c.nome || telLegivel(c.id))}</b> do robô? O robô para de mandar mensagens para esta pessoa. Os RDOs já feitos continuam guardados.${
+      sem.length ? `<br><br>▲ ${sem.length === 1 ? "Esta obra fica" : "Estas obras ficam"} sem ninguém para o robô chamar: <b>${esc(sem.map(o => o.nome).join(", "))}</b>.` : ""}${
+      usuario ? `<br><br>▲ O acesso ao site (${esc(usuario.nome || usuario.email)}) continua funcionando: excluir aqui tira só do robô.` : ""}`, { botao: "Excluir", perigo: true });
+    if (ok === null) return;
+    b.disabled = true;
+    try { const l = writeBatch(C.db); l.delete(doc(C.db, "robo_contatos", c.id)); await l.commit(); tirar(); toast("Contato excluído"); }
+    catch (e) { $("robo-err").textContent = erroMsg(e); b.disabled = false; }
   });
   $("robo-novo").onclick = () => { lerLista(); contatos.push({ papel: "encarregado", formato: "audio", ativo: true, novo: true }); desenharLista(); };
   if ($("robo-desc")) $("robo-desc").onclick = () => { lerLista(); for (const d of desc) contatos.push({ telefone: d.id, nome: d.nomePerfil || "", papel: "encarregado", formato: "audio", ativo: true, novo: true, desconhecido: d.id }); desc = []; $("robo-desc").closest(".migr-banner").remove(); desenharLista(); };
@@ -3530,6 +3548,7 @@ function injetarCss() {
 .go-chip.go-wa{background:#E7F8EE;color:#11684D}
 .go-robo-obras{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px}.go-robo-obras label{display:flex;align-items:center;gap:5px;cursor:pointer}
 .go-robo-c{margin-bottom:10px}
+.go-robo-bv .go-robo-x{margin-left:auto;color:#B3261E;border-color:#EBC4C0}
 .go-robo-bv{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 2px}
 #obras-app .go-intro{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .go-acoes{display:flex;gap:8px;flex-wrap:wrap}
