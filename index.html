@@ -20,7 +20,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged }
     from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
   import { getFirestore, collection, doc, addDoc, updateDoc, deleteDoc, getDoc, getDocs,
-    onSnapshot, serverTimestamp, query, orderBy, setDoc, writeBatch }
+    onSnapshot, serverTimestamp, query, orderBy, setDoc, writeBatch, runTransaction }
     from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
   // ============================================================
@@ -923,6 +923,7 @@
   const ORDEM_FUNIL=[2,4,0,5,6,7];
   const colunaDe=p=>{const e=Number(p.etapa);return e===1||e===3?2:e;};
   const podeCadastrarObra=()=>currentUserRole==='admin';
+  const podeAprovar=()=>currentUserRole==='admin';
 
   function obraHtml(p){
     const id=escH(p.id);
@@ -1179,6 +1180,8 @@
       const [d,h]=a.data.split('T'),velho=d<hoje;
       itens.push([velho||a.tipo==='danger'?'v':a.tipo==='warn'?'a':'z',`${velho?'Alerta de '+diaMes(d):'Alerta de hoje'}: ${escH(a.titulo)}`,[h&&h.slice(0,5),a.responsavelNome],`abrirConcluirAlerta('${escH(a.id)}')`,'Concluir']);
     });
+    if(podeAprovar()) ps.filter(x=>x.e===6&&x.p.srvMedicaoAberta).forEach(({p})=>
+      itens.push(['a',`Medição para aprovar: ${reais(p.srvMedicaoAberta.valor)}`,[[numeroDe(p),tituloDe(p)].filter(Boolean).join(' '),p.cliente],`novaMedicao('${escH(p.id)}')`,'Conferir']));
     if(podeCadastrarObra()) ps.filter(x=>x.e===6&&!x.p.obraId&&x.p.srvStatus!=='concluido'&&anoDe(x.p)>ANO_BASE&&x.ganho>=anterior).forEach(({p})=>
       itens.push(['z','Proposta ganha sem obra cadastrada',[[numeroDe(p),tituloDe(p)].filter(Boolean).join(' '),p.cliente],`cadastrarObraDaProposta('${escH(p.id)}')`,'Cadastrar']));
     const MAX=6,acoes=itens.slice(0,MAX).map(([cor,t,sub,acao,botao])=>`<div class="pn-i"><i class="${cor}"></i><div><b>${t}</b><span>${sub.filter(Boolean).map(escH).join(' · ')}</span></div><button class="fn-link" onclick="${acao}">${botao}</button></div>`).join('')
@@ -1248,7 +1251,8 @@
   }
   function botoesServico(x){
     const id=escH(x.p.id),b=(txt,acao)=>`<button class="fn-tag" onclick="event.stopPropagation();${acao}('${id}')">${txt}</button>`;
-    return (x.sit==='nao_iniciado'?b('▶ Iniciar serviço','iniciarServico'):x.sit==='iniciado'?b('+ Medição','abrirModalMedicao')+b('Concluir','concluirServico'):'')
+    return (x.p.srvMedicaoAberta?`<button class="fn-tag md-ap" onclick="event.stopPropagation();novaMedicao('${id}')">${podeAprovar()?'Aprovar':'Ver'} medição de ${reais(x.p.srvMedicaoAberta.valor)}</button>`:'')
+      +(x.sit==='nao_iniciado'?b('▶ Iniciar serviço','iniciarServico'):x.sit==='iniciado'?(x.p.srvMedicaoAberta?'':b('+ Medição','novaMedicao'))+b('Concluir','concluirServico'):x.p.obraId&&x.saldo>=.01&&!x.p.srvMedicaoAberta?b('+ Medição','novaMedicao'):'')
       +(x.sit!=='concluido'||x.p.obraId?obraHtml(x.p):'');
   }
   const abreServico=id=>`tabindex="0" onclick="abrirEditServico('${id}')" onkeydown="if(event.key==='Enter'&&event.target===this)abrirEditServico('${id}')"`;
@@ -1431,6 +1435,97 @@
     applyValorMask(document.getElementById('med-valor'));
     document.getElementById('modal-medicao').classList.add('open');
   };
+
+  // ---- MEDIÇÃO PELO AVANÇO DA OBRA ----
+  // Quem monta deixa salva em srvMedicaoAberta; ela só conta como medida (e vira nota a emitir) quando é aprovada.
+  let _md=null; // {p, modelo, calc, marca, ate, abertos}
+  const meuNomeCrm=()=>usuarios.find(u=>u.id===auth.currentUser?.uid)?.nome||auth.currentUser?.email||'';
+  const pctTxt=v=>Number(v).toLocaleString('pt-BR',{maximumFractionDigits:v>=1?0:1})+'%';
+  const dinheiro=v=>(v<0?'- ':'')+'R$ '+Math.abs(v).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const frase=t=>t===t.toUpperCase()?t.charAt(0)+t.slice(1).toLowerCase():t;
+  window.temMedicaoObra=obraId=>propostas.some(p=>p.obraId===obraId&&Number(p.etapa)===6);
+  window.medirObra=obraId=>{const p=propostas.find(x=>x.obraId===obraId&&Number(x.etapa)===6);if(p)novaMedicao(p.id);};
+  window.medicaoDoFormulario=()=>{const p=propostas.find(x=>x.id===_srvEditId);if(p?.obraId){closeModal('modal-servico');novaMedicao(p.id);}else abrirModalMedicao();};
+
+  window.novaMedicao=async id=>{
+    const p=propostas.find(x=>x.id===id);if(!p)return;
+    if(!p.obraId){abrirModalMedicao(id);return;} // sem obra não há avanço: o valor é digitado
+    const corpo=document.getElementById('md-corpo'),n=(p.srvMedicoes||[]).length+1,ab=p.srvMedicaoAberta||null;
+    _md=null;
+    document.getElementById('md-titulo').textContent=`${n}ª medição`;
+    document.getElementById('md-ref').textContent=[numeroDe(p),tituloDe(p),p.cliente].filter(Boolean).join(' · ');
+    ['md-salvar','md-aprovar','md-descartar'].forEach(b=>document.getElementById(b).style.display='none');
+    corpo.innerHTML='<div class="empty">Lendo o avanço da obra…</div>';
+    document.getElementById('modal-md').classList.add('open');
+    const semTela=(t,d)=>corpo.innerHTML=`<div class="empty">${t}<br><small>${d}</small><div style="margin-top:12px"><button class="fn-link" onclick="digitarMedicao('${escH(id)}')">Digitar o valor</button></div></div>`;
+    try{
+      const [{derivar},{calcularMedicao,marcaDasMedicoes},snap]=await Promise.all([import('./obras/gestao-obras.js'),import('./obras/medicao.js'),getDocs(collection(db,'obras',p.obraId,'itens'))]);
+      const modelo=derivar(snap.docs.map(d=>({id:d.id,...d.data()})));
+      if(!modelo.tarefas.length){semTela('Esta obra ainda não tem cronograma.','Crie ou importe o cronograma na obra, ou digite o valor.');return;}
+      if(!valorDe(p)){semTela('Este serviço está sem valor de contrato.','Preencha o valor em Aprovados para o sistema fazer a conta.');return;}
+      const md={p,modelo,calcular:calcularMedicao,marca:marcaDasMedicoes(p.srvMedicoes),marcaDe:marcaDasMedicoes,ate:{...(ab?.ate||{})},abertos:null,desc:ab?.desc||`${n}ª medição`,data:ab?.data||hojeLocal(),aberta:ab};
+      _md=md;desenharMedicao();
+    }catch(e){console.error(e);semTela('Não consegui ler o avanço desta obra.',e?.code==='permission-denied'?'Seu usuário não está na equipe dela.':'Confira a internet e tente de novo.');}
+  };
+  window.digitarMedicao=id=>{closeModal('modal-md');abrirModalMedicao(id);};
+  function contaMedicao(){_md.calc=_md.calcular(_md.modelo,valorDe(_md.p),_md.p.srvMedicoes||[],_md.ate);return _md.calc;}
+  function desenharMedicao(){
+    const c=contaMedicao(),{p,aberta}=_md;
+    if(!_md.abertos)_md.abertos=new Set(c.linhas.length<=12?c.grupos.map(g=>g.id):[]);
+    const barra=l=>`<span class="md-b"><i style="width:${l.ate}%"></i><u style="width:${l.antes}%"></u></span>`;
+    const linha=l=>`<div class="md-l"><span class="md-n">${escH(l.descricao)}<small>${l.semValor?'Sem valor no cronograma, fica fora da conta':[dinheiro(l.total),l.antes?`já medido ${pctTxt(l.antes)}`:'',l.ate!==Math.max(l.obra,l.antes)?`na obra ${pctTxt(l.obra)}`:''].filter(Boolean).join(' · ')}</small></span>${barra(l)}<label class="md-p"><input type="number" min="${l.antes}" max="100" step="any" inputmode="decimal" value="${l.ate}" aria-label="Medir até quantos por cento: ${escH(l.descricao)}" ${l.semValor?'disabled':''} onchange="mudarMedicao('${escH(l.id)}',this.value)">%</label><span class="md-v ${l.valor?'':'z'}">${l.valor?dinheiro(l.valor):'—'}</span></div>`;
+    const avisos=[c.iguais?'As tarefas desta obra estão sem valor. Dividi o contrato em partes iguais: confira antes de aprovar.':c.semValor?`${plural(c.semValor,'tarefa sem valor ficou','tarefas sem valor ficaram')} fora da conta.`:''].filter(Boolean);
+    document.getElementById('md-corpo').innerHTML=`
+      <div class="md-r"><div class="md-ag"><span>Esta medição</span><b>${dinheiro(Math.max(0,c.valor))}</b></div><div><span>${c.linhas.some(l=>l.ate!==Math.max(l.obra,l.antes))?'Medir até':'Obra feita'}</span><b>${pctTxt(c.pct)}</b><small>${dinheiro(c.feito)}</small></div><div><span>Já medido</span><b>${dinheiro(c.medido)}</b><small>${plural((p.srvMedicoes||[]).length,'medição','medições')}</small></div><div><span>Contrato</span><b>${dinheiro(c.contrato)}</b><small>fica faltando ${dinheiro(Math.max(0,c.contrato-c.medido-Math.max(0,c.valor)))}</small></div></div>
+      ${aberta?`<div class="md-av">Montada${aberta.porNome?` por ${escH(aberta.porNome)}`:''} em ${diaMes(String(aberta.em).slice(0,10))}, esperando aprovação. <button class="fn-link" onclick="refazerMedicao()">Usar o avanço de hoje</button></div>`:''}
+      ${avisos.map(a=>`<div class="md-av">${a}</div>`).join('')}
+      <div class="md-t"><div class="md-c"><span>Etapa</span><span class="md-lg"><i class="a"></i>Já medido<i></i>Medir agora</span><span>Medir até</span><span>Valor</span></div>
+      ${c.grupos.map(g=>{const on=_md.abertos.has(g.id),so=g.linhas.length===1&&g.linhas[0].id===g.id;return so?linha(g.linhas[0]):`<button class="md-l g" aria-expanded="${on}" onclick="abrirEtapaMed('${escH(g.id)}')"><span class="md-n"><em>${on?'▾':'▸'}</em>${escH(frase(g.descricao))}</span>${barra(g)}<span class="md-p">${pctTxt(g.ate)}</span><span class="md-v ${g.valor?'':'z'}">${g.valor?dinheiro(g.valor):'—'}</span></button>${on?`<div class="md-f">${g.linhas.map(linha).join('')}</div>`:''}`;}).join('')}
+      ${Math.abs(c.ajuste)>=.01?`<div class="md-l aj"><span class="md-n">Desconto do que já foi medido sem detalhar as tarefas</span><span class="md-v">${dinheiro(c.ajuste)}</span></div>`:''}</div>
+      <div class="fn-par"><div><label class="fl" for="md-desc">Nome da medição</label><input id="md-desc" type="text" value="${escH(_md.desc)}" oninput="guardarCampoMed('desc',this.value)"></div><div><label class="fl" for="md-data">Data</label><input id="md-data" type="date" value="${escH(_md.data)}" oninput="guardarCampoMed('data',this.value)"></div></div>
+      ${c.valor<.01?`<div class="fn-dica">${c.valor<=-.01?`O que já foi medido passa do avanço da obra em ${dinheiro(-c.valor)}. Não há nada novo para medir.`:'Não há nada novo para medir desde a última medição.'}</div>`:''}
+      ${aberta?'':`<button class="fn-link md-dg" onclick="digitarMedicao('${escH(p.id)}')">Prefiro digitar o valor</button>`}`;
+    const bt=(id,on)=>document.getElementById(id).style.display=on?'':'none',nada=c.valor<.01;
+    bt('md-salvar',true);bt('md-aprovar',podeAprovar());bt('md-descartar',!!aberta);
+    document.getElementById('md-salvar').disabled=document.getElementById('md-aprovar').disabled=nada;
+    document.getElementById('md-salvar').textContent=aberta?'Salvar mudanças':'Deixar para aprovar';
+  }
+  window.guardarCampoMed=(k,v)=>{if(_md)_md[k]=v;};
+  window.abrirEtapaMed=id=>{if(!_md.abertos.delete(id))_md.abertos.add(id);desenharMedicao();document.querySelector(`#md-corpo [onclick="abrirEtapaMed('${CSS.escape(id)}')"]`)?.focus();};
+  window.mudarMedicao=(id,v)=>{
+    const n=parseFloat(String(v).replace(',','.')),l=_md.calc.linhas.find(x=>x.id===id);
+    if(isNaN(n)) delete _md.ate[id]; else _md.ate[id]=n;
+    if(n<l.antes) showToast(`Essa tarefa já foi medida até ${pctTxt(l.antes)}.`);
+    desenharMedicao();
+  };
+  window.refazerMedicao=()=>{_md.ate={};desenharMedicao();};
+  async function gravarMedicao(aprovar){
+    if(!_md)return;
+    const md=_md,desc=md.desc.trim(),botao=document.getElementById(aprovar?'md-aprovar':'md-salvar');
+    if(!md.data){showToast('Informe a data da medição.');return;}
+    const c=contaMedicao();if(c.valor<.01)return;
+    const quem=auth.currentUser?.uid||'',nome=meuNomeCrm(),agora=new Date().toISOString(),ref=doc(db,'propostas',md.p.id);
+    // guarda o que foi conferido na tela, tarefa por tarefa: a obra pode andar enquanto a medição espera
+    const ate=Object.fromEntries(c.linhas.map(l=>[l.id,l.ate]));
+    botao.disabled=true;
+    try{
+      await runTransaction(db,async tx=>{
+        const s=await tx.get(ref),d=s.data()||{},ab=d.srvMedicaoAberta||null;
+        if(md.marcaDe(d.srvMedicoes)!==md.marca||(ab?.em||'')!==(md.aberta?.em||'')||Math.abs(valorDe({etapa:6,...d})-c.contrato)>=.01) throw Object.assign(new Error('mudou'),{mudou:true});
+        if(!aprovar){tx.update(ref,{srvMedicaoAberta:{desc,data:md.data,valor:c.valor,ate,por:ab?.por||quem,porNome:ab?.porNome||nome,em:agora}});return;}
+        tx.update(ref,{srvMedicaoAberta:null,srvMedicoes:[...(d.srvMedicoes||[]),{id:String(Date.now()),desc:desc||`${(d.srvMedicoes||[]).length+1}ª medição`,data:md.data,valor:c.valor,avanco:Math.round(c.pct*100)/100,itens:c.itens,porNome:ab?.porNome||nome,aprovadoPor:quem,aprovadoPorNome:nome,aprovadoEm:agora}]});
+      });
+      closeModal('modal-md');_md=null;
+      showToast(aprovar?'Medição aprovada! A nota já está em Notas Fiscais, a emitir.':'Medição salva, esperando aprovação.');
+    }catch(e){
+      console.error(e);
+      if(e.mudou){showToast('Os valores deste serviço mudaram. Refiz a conta, confira de novo.');await new Promise(r=>setTimeout(r,300));await novaMedicao(md.p.id);}
+      else showToast('Não foi possível salvar. Tente de novo.');
+    }finally{botao.disabled=false;}
+  }
+  window.salvarMedicaoAberta=()=>gravarMedicao(false);
+  window.aprovarMedicao=()=>gravarMedicao(true);
+  window.descartarMedicao=async()=>{if(_md&&await gravarServico(_md.p.id,{srvMedicaoAberta:null},'Medição descartada.',document.getElementById('md-descartar'))){closeModal('modal-md');_md=null;}};
 
   window.salvarMedicao = async () => {
     const valor = valorToFloat(document.getElementById('med-valor').value);
@@ -2130,6 +2225,26 @@ body{font-family:Archivo,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums
 .usuario-role-badge{font-size:11px;padding:3px 10px;border-radius:20px;font-weight:700;flex-shrink:0}
 .u-err{font-size:12px;color:#A32D2D;min-height:16px;margin-top:4px;text-align:center}
 
+/* MEDIÇÃO PELO AVANÇO */
+.modal.md{max-width:820px}.modal.md .mf{position:sticky;bottom:0;z-index:1;align-items:center}.md-ref{font-size:12px;color:#5D6480;margin-top:2px}
+.fn-tag.md-ap{background:#FFF1D6;border-color:#F0D08A;color:#6B4700}
+.md-r{display:grid;grid-template-columns:1.25fr .8fr 1fr 1.15fr;border:1px solid #DCE5F2;border-radius:10px;overflow:hidden}
+.md-r>div{padding:11px 14px;border-left:1px solid #e7edf5}.md-r span,.md-r small{display:block;font-size:12px;color:#5D6480}.md-r b{display:block;font-family:Sora,Archivo,sans-serif;font-size:16px;color:#21214F;margin:2px 0;white-space:nowrap}
+.md-r .md-ag{background:#21214F;border:none}.md-r .md-ag span{color:#D4EEFF}.md-r .md-ag b{color:#fff;font-size:22px}
+.md-av{font-size:13px;color:#5c4710;background:#fff8e8;border:1px solid #f0dcae;border-radius:8px;padding:8px 12px}
+.md-c,.md-l{display:grid;grid-template-columns:minmax(0,1fr) 170px 74px 118px;gap:14px;align-items:center;width:100%}
+.md-c{font-size:12px;color:#5D6480;padding:0 0 6px;border-bottom:1px solid #DCE5F2}.md-c>span:nth-child(n+3){text-align:right}
+.md-lg{display:flex;align-items:center;gap:5px;white-space:nowrap}.md-lg i{width:9px;height:9px;border-radius:2px;background:#2C74DD}.md-lg i.a{background:#21214F}.md-lg i:not(.a){margin-left:8px}
+.md-l{padding:8px 0;border-bottom:1px solid #EDF2F8;font-size:13px;color:#21214F}
+.md-l.g{font:inherit;font-size:13px;font-weight:700;background:none;border-width:0 0 1px;cursor:pointer;text-align:left}.md-l.g:hover{background:#F5F9FE}.md-l.g:focus-visible{outline:2px solid var(--vs-blue-light);outline-offset:-2px}
+.md-n{min-width:0;overflow-wrap:anywhere}.md-l.g .md-n{padding-left:18px;text-indent:-18px}.md-n em{font-style:normal;display:inline-block;width:18px;text-indent:0;color:#5D6480}.md-n small{display:block;font-size:12px;color:#5D6480}
+.md-f{padding-left:18px}
+.md-b{position:relative;height:9px;border-radius:5px;background:#E6EDF6;overflow:hidden}.md-b i,.md-b u{position:absolute;inset:0 auto 0 0;background:#2C74DD}.md-b u{background:#21214F}
+.md-p{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.md-l .md-p input{width:56px;padding:5px 4px;text-align:right;display:inline-block;margin-right:2px;-moz-appearance:textfield}.md-p input::-webkit-inner-spin-button{display:none}
+.md-v{text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}.md-v.z{color:#7B829B;font-weight:400}
+.md-l.aj{grid-template-columns:minmax(0,1fr) auto}.md-dg{align-self:flex-start}
+@media(max-width:760px){.md-r{grid-template-columns:1fr 1fr}.md-r>div{border-top:1px solid #e7edf5}.md-c{display:none}.md-l{grid-template-columns:minmax(0,1fr) auto auto;gap:6px 10px}.md-l .md-b{grid-column:1/-1;grid-row:2}.md-f{padding-left:10px}#modal-md .mf{flex-wrap:wrap}}
+
 /* SERVIÇOS */
 .sv-r{display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-radius:10px;margin-bottom:10px;box-shadow:0 1px 3px rgba(33,33,79,.06)}
 .sv-r div{padding:9px 16px;font-size:12px;color:#5D6480;border-left:1px solid #e7edf5}.sv-r div:first-child{border-left:none}
@@ -2724,7 +2839,7 @@ body{background:#F6F8FC}
       <div style="border-top:2px solid var(--vs-blue-pale);padding-top:14px;margin-top:4px">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
           <div style="font-size:13px;font-weight:700;color:#21214F">💰 Medições</div>
-          <button type="button" class="btn-new" style="padding:5px 12px;font-size:11px" onclick="abrirModalMedicao()">+ Nova medição</button>
+          <button type="button" class="btn-new" style="padding:5px 12px;font-size:11px" onclick="medicaoDoFormulario()">+ Nova medição</button>
         </div>
         <div id="srv-medicoes-lista"></div>
         <div style="margin-top:10px;background:#f0f8f0;border-radius:8px;padding:10px 14px;display:flex;gap:20px;flex-wrap:wrap">
@@ -2747,6 +2862,14 @@ body{background:#F6F8FC}
       <div class="fgf"><label class="fl">Descrição</label><input id="med-desc" type="text" placeholder="Ex: Medição #1 — fundação"></div>
     </div>
     <div class="mf"><button class="btn-cancel" onclick="closeModal('modal-medicao')">Cancelar</button><button class="btn-save" id="med-salvar" onclick="salvarMedicao()">Adicionar</button></div>
+  </div>
+</div>
+<!-- MODAL MEDIÇÃO PELO AVANÇO -->
+<div class="modal-bg" id="modal-md">
+  <div class="modal md">
+    <div class="mh"><div><div class="mt" id="md-titulo"></div><div class="md-ref" id="md-ref"></div></div><button class="mc" aria-label="Fechar" onclick="closeModal('modal-md')">×</button></div>
+    <div class="fg" id="md-corpo"></div>
+    <div class="mf"><button class="fn-link" id="md-descartar" onclick="descartarMedicao()">Descartar</button><span style="flex:1"></span><button class="btn-cancel" id="md-salvar" onclick="salvarMedicaoAberta()"></button><button class="btn-save" id="md-aprovar" onclick="aprovarMedicao()">Aprovar medição</button></div>
   </div>
 </div>
 <!-- MODAL NOTA FISCAL -->
