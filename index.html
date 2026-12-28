@@ -229,7 +229,7 @@
     });
     unsubUsuarios = onSnapshot(query(collection(db,'usuarios'),orderBy('nome','asc')), snap=>{
       usuarios = snap.docs.map(d=>({id:d.id,...d.data()}));
-      renderUsuarios();
+      renderUsuarios(); renderAlertas();
     });
   }
 
@@ -685,84 +685,106 @@
   };
 
   // ---- ALERTAS ----
-  function renderAlertas(){
-    const listPend=document.getElementById('alerts-list');
-    const listFeito=document.getElementById('alerts-hist-list');
-    const icons={warn:'⚠',info:'ℹ',danger:'🚨'};
-    const hoje=new Date().toISOString().split('T')[0];
-    const agora=new Date();
-    const limite10=new Date(agora); limite10.setDate(limite10.getDate()-10);
+  const TIPOS_ALERTA={danger:['Urgente','#C33434'],warn:['Atenção','#E09B00'],info:['Informação','#0E6FCC']};
+  const diaDoAlerta=a=>dataOk(String(a.data||'').split('T')[0]);
+  const emDias=n=>{const [a,m,d]=hojeLocal().split('-').map(Number),f=new Date(a,m-1,d+n);return `${f.getFullYear()}-${String(f.getMonth()+1).padStart(2,'0')}-${String(f.getDate()).padStart(2,'0')}`;};
+  let _alVer='prazo';
+  window.renderAlertas=renderAlertas;
+  window.verAlertas=v=>{_alVer=v;renderAlertas();};
 
-    const filtroUser=document.getElementById('alerta-filtro-usuario')?.value||'';
-    const filtroSel=document.getElementById('alerta-filtro-usuario');
-    if(filtroSel){
-      const valAtual=filtroSel.value;
-      filtroSel.innerHTML='<option value="">Todos os responsáveis</option>'+usuarios.map(u=>`<option value="${u.id}">${u.nome}</option>`).join('');
-      filtroSel.value=valAtual;
-    }
-
-    let pendentes=alertas.filter(a=>!a.feito);
-    let feitosRecentes=alertas.filter(a=>{
-      if(!a.feito)return false;
-      const d=a.feitoEm?new Date(a.feitoEm):null;
-      return d&&d>=limite10;
+  /** Avisos que o sistema cria sozinho a partir das datas já lançadas. Somem quando a pendência é resolvida. */
+  function alertasAutomaticos(){
+    const r=[],perto=d=>d&&diasDesde(d)>=-7;
+    propostas.filter(visivel).forEach(p=>{
+      const id=escH(p.id),sub=[numeroDe(p),tituloDe(p),p.cliente].filter(Boolean).join(' · ');
+      if(colunaDe(p)===2&&dataOk(p.data)&&perto(p.data)) r.push({titulo:'Enviar orçamento',sub,dia:p.data,acao:`openEditModal('${id}')`});
+      if(Number(p.etapa)!==6) return;
+      const x=dadosServico(p);
+      if(x.faltam!==null&&x.faltam<=7) r.push({titulo:'Prazo do serviço',sub,dia:emDias(x.faltam),acao:`abrirEditServico('${id}')`});
     });
-    if(filtroUser){pendentes=pendentes.filter(a=>a.responsavelId===filtroUser);feitosRecentes=feitosRecentes.filter(a=>a.responsavelId===filtroUser);}
+    return r.map(a=>({...a,auto:true}));
+  }
+  /** Tudo o que está pendente, manual e automático, no mesmo formato. */
+  function pendencias(){
+    return [...alertas.filter(a=>!a.feito).map(a=>({a,titulo:a.titulo,sub:a.desc||'',dia:diaDoAlerta(a),hora:(String(a.data||'').split('T')[1]||'').slice(0,5),resp:a.responsavelNome||'',respId:a.responsavelId||'',tipo:a.tipo,acao:`abrirModalAlerta('${escH(a.id)}')`})),...alertasAutomaticos()];
+  }
+  function quandoAlerta(x){
+    if(!x.dia) return 'Sem data';
+    const n=diasDesde(x.dia),h=x.hora?`, ${x.hora}`:'';
+    return n===0?'Hoje'+h:n===1?'Ontem'+h:n>1?`${diaMes(x.dia)}${h}, há ${n} dias`:n===-1?'Amanhã'+h:`${diaMes(x.dia)}${h}, em ${-n} dias`;
+  }
+  const feitoEmIso=a=>{const m=String(a.feitoEm||'').match(/(\d{2})\/(\d{2})\/(\d{4})\D*(\d{2}:\d{2})?/);return m?`${m[3]}-${m[2]}-${m[1]} ${m[4]||''}`:'';};
 
-    if(!pendentes.length){listPend.innerHTML='<div class="empty">Nenhum alerta pendente.</div>';}
-    else {
-      listPend.innerHTML=pendentes.map(a=>{
-        const dataAlerta=(a.data||'').split('T')[0];
-        const isHoje=dataAlerta===hoje;
-        return `<div class="alert-card ${isHoje?'alert-hoje':''}">
-          <div class="aicon ${a.tipo}">${icons[a.tipo]||'!'}</div>
-          <div class="abody">
-            <div class="atitle">${a.titulo}</div>
-            <div class="adesc">${a.desc||''}</div>
-            ${a.responsavelNome?`<div class="atime" style="color:var(--vs-blue);font-weight:600">👤 ${a.responsavelNome}</div>`:''}
-            <div class="atime">${(a.data||'').replace('T',' ')}${isHoje?'<span class="alert-hoje-badge">HOJE</span>':''}</div>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end">
-            <button class="alert-done-btn" onclick="abrirConcluirAlerta('${a.id}')">✓ Feito</button>
-            <button class="btn-sm" style="padding:4px 8px;background:#fee2e2;color:#dc2626;border-color:#fca5a5;font-size:11px" onclick="excluirAlerta('${a.id}')">🗑</button>
-          </div>
-        </div>`;
-      }).join('');
+  function renderAlertas(){
+    const board=document.getElementById('al-board');if(!board)return;
+    const sel=document.getElementById('alerta-filtro-usuario'),resp=sel.value,busca=semAcento(document.getElementById('al-busca').value);
+    sel.innerHTML='<option value="">Todos os responsáveis</option>'+usuarios.map(u=>`<option value="${escH(u.id)}">${escH(u.nome)}</option>`).join('');
+    sel.value=resp;
+    ['prazo','feitos'].forEach(v=>{const on=v===_alVer,b=document.getElementById('al-btn-'+v);b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);});
+    board.style.display=_alVer==='prazo'?'':'none';
+    document.getElementById('al-feitos').style.display=_alVer==='feitos'?'':'none';
+    const bate=(...t)=>!busca||semAcento(t.join(' ')).includes(busca);
+    if(_alVer==='feitos'){
+      const xs=alertas.filter(a=>a.feito&&(!resp||a.responsavelId===resp)&&bate(a.titulo,a.desc,a.comentario,a.responsavelNome)).sort((a,b)=>feitoEmIso(b).localeCompare(feitoEmIso(a))).slice(0,50);
+      document.getElementById('al-feitos').innerHTML=xs.length?`<div class="fn-cl">${xs.map(a=>`<div class="fn-li al-li"><span class="ti">${escH(a.titulo)}</span><span>${escH(a.comentario||'')}</span><span>${escH(a.responsavelNome||'')}</span><span>${feitoEmIso(a)?'Feito em '+diaMes(feitoEmIso(a).slice(0,10)):''}</span><button class="fn-tag" onclick="reabrirAlerta('${escH(a.id)}',this)">Reabrir</button></div>`).join('')}</div>`:'<div class="empty">Nenhum alerta concluído.</div>';
+      return;
     }
-    if(listFeito){
-      if(!feitosRecentes.length){listFeito.innerHTML='<div class="empty slim">Nenhum alerta concluído recentemente.</div>';}
-      else {
-        listFeito.innerHTML=feitosRecentes.map(a=>`<div class="alert-card alert-feito-card">
-          <div class="aicon" style="background:#e8f5e9;color:#2e7d32">✓</div>
-          <div class="abody"><div class="atitle">${a.titulo}</div><div class="atime">${a.feitoEm||''}</div></div>
-        </div>`).join('');
-      }
-    }
+    const xs=pendencias().filter(x=>(!resp||x.respId===resp)&&bate(x.titulo,x.sub,x.resp)).sort((a,b)=>(a.dia||'9').localeCompare(b.dia||'9')||(a.hora||'').localeCompare(b.hora||''));
+    const col=x=>{if(!x.dia)return 3;const n=diasDesde(x.dia);return n>0?0:n===0?1:n>=-7?2:3;};
+    board.innerHTML=[['Vencidos','#A32D2D'],['Hoje','#E09B00'],['Próximos 7 dias','#0E6FCC'],['Mais adiante ou sem data','#8795A8']].map(([nome,cor],i)=>{
+      const ys=xs.filter(x=>col(x)===i);
+      return `<div class="stage"><div class="sth"><div class="stl"><span class="dot" style="background:${cor}"></span><span class="stn">${nome}</span></div><span class="stc">${ys.length}</span></div>${ys.map(x=>{
+        const id=x.a&&escH(x.a.id),t=TIPOS_ALERTA[x.tipo];
+        return `<div class="card" style="border-left-color:${cor}" tabindex="0" onclick="${x.acao}" onkeydown="if(event.key==='Enter'&&event.target===this)this.click()">
+          <div class="al-t"><span class="card-title">${escH(x.titulo)}</span>${x.auto?'<span class="al-k">Automático</span>':x.tipo==='danger'?`<span class="al-k" style="background:#fdeaea;color:#A32D2D">${t[0]}</span>`:''}</div>
+          ${x.sub?`<div class="card-client">${escH(x.sub)}</div>`:''}
+          <div class="sv-l"><span class="${i===0?'sv-v':''}">${quandoAlerta(x)}</span>${x.resp?`<span>${escH(x.resp)}</span>`:''}</div>
+          <div class="sv-a">${x.auto?`<button class="fn-tag" onclick="event.stopPropagation();${x.acao}">Abrir</button>`:`<button class="fn-tag" onclick="event.stopPropagation();abrirConcluirAlerta('${id}')">Feito</button><button class="fn-tag" onclick="event.stopPropagation();adiarAlerta('${id}')">Adiar</button>`}</div>
+        </div>`;}).join('')||'<div class="empty slim">Nada aqui.</div>'}</div>`;
+    }).join('');
   }
 
-  window.abrirModalAlerta=()=>{
-    const sel=document.getElementById('a-responsavel');
-    if(sel) sel.innerHTML='<option value="">— Selecione o responsável —</option>'+usuarios.map(u=>`<option value="${u.id}">${u.nome}</option>`).join('');
-    document.getElementById('modal-alerta').classList.add('open');
+  async function gravarAlerta(id,dados,aviso,botao){
+    if(botao)botao.disabled=true;
+    try{await(id?updateDoc(doc(db,'alertas',id),dados):addDoc(collection(db,'alertas'),dados));showToast(aviso);return true;}
+    catch(e){console.error(e);showToast('Não foi possível salvar. Tente de novo.');return false;}
+    finally{if(botao)botao.disabled=false;}
+  }
+  let _alertaId=null;
+  window.abrirModalAlerta=(id)=>{
+    const a=alertas.find(x=>x.id===id),g=x=>document.getElementById(x);_alertaId=a?a.id:null;
+    g('a-responsavel').innerHTML='<option value="">Sem responsável</option>'+usuarios.map(u=>`<option value="${escH(u.id)}">${escH(u.nome)}</option>`).join('');
+    g('a-modal-titulo').textContent=a?'Alerta':'Novo alerta';g('a-salvar').textContent=a?'Salvar':'Criar';g('a-excluir').style.display=a?'':'none';
+    g('a-titulo').value=a?.titulo||'';g('a-desc').value=a?.desc||'';g('a-tipo').value=TIPOS_ALERTA[a?.tipo]?a.tipo:'warn';
+    g('a-data').value=a&&diaDoAlerta(a)?(String(a.data).includes('T')?String(a.data).slice(0,16):a.data+'T08:00'):'';
+    g('a-responsavel').value=a?.responsavelId||'';
+    g('modal-alerta').classList.add('open');
   };
-
   window.salvarAlerta=async()=>{
-    const titulo=document.getElementById('a-titulo').value.trim();
-    const desc=document.getElementById('a-desc').value.trim();
-    const tipo=document.getElementById('a-tipo').value;
-    const data=document.getElementById('a-data').value;
-    const respSel=document.getElementById('a-responsavel');
-    const responsavelId=respSel?.value||'';
-    const responsavelNome=responsavelId?(usuarios.find(u=>u.id===responsavelId)?.nome||''):'';
-    if(!titulo){showToast('Preencha o título.');return;}
-    await addDoc(collection(db,'alertas'),{titulo,desc,tipo,data,responsavelId,responsavelNome,feito:false,lida:false,criadoEm:serverTimestamp()});
-    closeModal('modal-alerta');showToast('Alerta criado!');
+    const g=x=>document.getElementById(x).value.trim(),a=alertas.find(x=>x.id===_alertaId),responsavelId=g('a-responsavel');
+    if(!g('a-titulo')){showToast('Preencha o título.');return;}
+    const dados={titulo:g('a-titulo'),desc:g('a-desc'),tipo:g('a-tipo'),data:g('a-data'),responsavelId,responsavelNome:responsavelId?(usuarios.find(u=>u.id===responsavelId)?.nome||''):''};
+    const b=document.getElementById('a-salvar');
+    if(await gravarAlerta(a?.id,a?dados:{...dados,feito:false,lida:false,criadoEm:serverTimestamp()},a?'Alerta salvo!':'Alerta criado!',b)) closeModal('modal-alerta');
   };
-
-  window.excluirAlerta=async(id)=>{
-    if(!confirm('Excluir este alerta?'))return;
-    await deleteDoc(doc(db,'alertas',id));showToast('Alerta excluído.');
+  window.excluirAlerta=()=>{
+    const a=alertas.find(x=>x.id===_alertaId);if(!a)return;
+    closeModal('modal-alerta');
+    abrirAcaoServico({titulo:a.titulo,cliente:''},'Excluir alerta?','<div class="fn-dica">Ele sai da lista e não dá para recuperar.</div>','Excluir',async b=>{
+      b.disabled=true;
+      try{await deleteDoc(doc(db,'alertas',a.id));showToast('Alerta excluído.');return true;}
+      catch(e){console.error(e);showToast('Não foi possível excluir. Tente de novo.');b.disabled=false;return false;}
+    });
   };
+  window.adiarAlerta=(id)=>{
+    const a=alertas.find(x=>x.id===id);if(!a)return;
+    abrirAcaoServico({titulo:a.titulo,cliente:''},'Adiar alerta',`<div class="fn-motivos">${[[1,'Amanhã'],[3,'3 dias'],[7,'1 semana']].map(([n,t])=>`<button type="button" onclick="document.getElementById('al-nova').value='${emDias(n)}'">${t}</button>`).join('')}</div>${campo('al-nova','Nova data','date',emDias(1))}`,'Adiar',b=>{
+      const v=document.getElementById('al-nova').value;
+      if(!v){showToast('Informe a nova data.');return false;}
+      return gravarAlerta(id,{data:v+'T'+((String(a.data||'').split('T')[1]||'').slice(0,5)||'08:00')},'Alerta adiado!',b);
+    });
+  };
+  window.reabrirAlerta=(id,b)=>gravarAlerta(id,{feito:false,feitoEm:null},'Alerta reaberto!',b);
 
   window.abrirConcluirAlerta=(id)=>{
     document.getElementById('ac-id').value=id;
@@ -771,13 +793,9 @@
     document.getElementById('ac-comentario').value='';
     document.getElementById('modal-concluir-alerta').classList.add('open');
   };
-
   window.confirmarConcluirAlerta=async()=>{
     const id=document.getElementById('ac-id').value;
-    const comentario=document.getElementById('ac-comentario').value.trim();
-    if(!id)return;
-    await updateDoc(doc(db,'alertas',id),{feito:true,feitoEm:nowStr(),comentario});
-    closeModal('modal-concluir-alerta');showToast('Alerta concluído!');
+    if(id&&await gravarAlerta(id,{feito:true,feitoEm:nowStr(),comentario:document.getElementById('ac-comentario').value.trim()},'Alerta concluído!')) closeModal('modal-concluir-alerta');
   };
 
   // ---- FOLLOW-UP ----
@@ -914,6 +932,7 @@
     renderDashboard();
     renderServicos();
     renderNotasFiscais();
+    renderAlertas();
     contarAvisos();
   };
 
@@ -1486,10 +1505,10 @@
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&_menuBotao){const b=_menuBotao;fecharMenus();b.focus();}});
   window.addEventListener('scroll',fecharMenus,{passive:true});window.addEventListener('resize',fecharMenus);
 
-  /** Número vermelho nas abas: alertas de hoje ou vencidos e notas em atraso, de qualquer ano. */
+  /** Número vermelho nas abas: alertas (manuais e automáticos) de hoje ou vencidos e notas em atraso, de qualquer ano. */
   function contarAvisos(){
     const poe=(id,n,o)=>{const e=document.getElementById(id);e.hidden=!n;e.textContent=n>99?'99+':n;e.title=n?`${n} ${o}`:'';};
-    poe('cont-alertas',alertas.filter(a=>!a.feito&&a.data&&a.data.split('T')[0]<=hojeLocal()).length,'para hoje ou vencidos');
+    poe('cont-alertas',pendencias().filter(x=>x.dia&&x.dia<=hojeLocal()).length,'para hoje ou vencidos');
     poe('cont-nf',propostas.filter(p=>Number(p.etapa)===6).flatMap(p=>(p.srvMedicoes||[]).map(m=>dadosNota(p,m))).filter(x=>x.atrasada).length,'em atraso');
   }
 
@@ -1508,10 +1527,6 @@
   };
 
   document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('.modal-bg.open,.confirm-bg.open').forEach(m=>m.classList.remove('open'));});
-
-  window.toggleAlertaHist=()=>{
-    const b=document.getElementById('alerta-hist-body');if(b)b.style.display=b.style.display==='none'?'block':'none';
-  };
 
   // ---- NOTAS FISCAIS ----
   const SITUACOES_NF=[['pendente','A emitir','#E09B00'],['emitida','Emitida','#0E6FCC'],['enviada','Enviada ao cliente','#6366F1'],['paga','Paga','#16A34A']];
@@ -2048,24 +2063,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .hist-time{font-size:10px;color:#aaa;margin-top:2px}
 
 /* ALERTAS */
-.alerts-list{display:flex;flex-direction:column;gap:8px}
-.alert-card{background:#fff;border:1px solid #e8e7e0;border-radius:10px;padding:12px;display:flex;align-items:flex-start;gap:10px}
-.alert-hoje{border:2px solid var(--vs-red)!important;background:#fff8f8}
-.alert-feito-card{opacity:.65;background:#f0f4f0}
-.aicon{width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;background:#EEF4FF;color:var(--vs-blue)}
-.aicon.danger{background:#FCEBEB;color:#A32D2D}
-.aicon.warn{background:#FFFBEB;color:#B45309}
-.abody{flex:1;min-width:0}
-.atitle{font-size:13px;font-weight:600;color:#1a1a1a;margin-bottom:2px}
-.adesc{font-size:12px;color:#666}
-.atime{font-size:11px;color:#aaa;margin-top:4px}
-.alert-hoje-badge{background:var(--vs-red);color:#fff;font-size:9px;font-weight:700;padding:1px 6px;border-radius:10px;margin-left:6px}
-.alert-done-btn{padding:4px 11px;font-size:11px;font-family:inherit;background:var(--vs-green);color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:700;white-space:nowrap}
-.alert-done-btn:hover{background:#178a63}
-.alerta-hist-section{margin-top:20px;background:#fff;border-radius:12px;border:1px solid #E8E4D0;padding:14px}
-.alerta-hist-header{display:flex;align-items:center;justify-content:space-between;cursor:pointer}
-.hist-agenda-toggle{padding:5px 12px;font-size:11px;font-family:inherit;background:var(--vs-blue-dark);color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600}
-
+.al-t{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.al-k{flex-shrink:0;font-size:10px;font-weight:700;padding:1px 7px;border-radius:9px;background:#eef2f8;color:#51617a}
+.fn-li.al-li{grid-template-columns:minmax(0,1.2fr) minmax(0,1.4fr) 130px 130px 80px;cursor:default}
+@media(max-width:760px){.fn-li.al-li{grid-template-columns:1fr auto}}
 /* AGENDA */
 .hoje-label{color:var(--vs-blue-dark)!important}
 
@@ -2275,25 +2276,15 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 
   <!-- ALERTAS -->
   <div id="panel-alertas" class="panel">
-    <div class="sec-header">
-      <div class="sec-title">Alertas pendentes</div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <select id="alerta-filtro-usuario" onchange="renderAlertas()" style="font-size:12px;padding:5px 10px;border-radius:8px;border:1px solid #ddd;background:#fff;font-family:inherit">
-          <option value="">Todos os responsáveis</option>
-        </select>
-        <button class="btn-new" onclick="abrirModalAlerta()">+ Novo alerta</button>
-      </div>
+    <div class="fn-top">
+      <div class="fn-titulo">Alertas</div>
+      <div class="fn-seg"><button id="al-btn-prazo" onclick="verAlertas('prazo')">Pendentes</button><button id="al-btn-feitos" onclick="verAlertas('feitos')">Concluídos</button></div>
+      <select id="alerta-filtro-usuario" class="fn-ano" aria-label="Responsável" onchange="renderAlertas()"><option value="">Todos os responsáveis</option></select>
+      <input id="al-busca" type="search" placeholder="Buscar alerta" aria-label="Buscar alerta" oninput="renderAlertas()">
+      <div class="fn-acoes"><button class="btn-new" onclick="abrirModalAlerta()">+ Novo alerta</button></div>
     </div>
-    <div class="alerts-list" id="alerts-list"></div>
-    <div class="alerta-hist-section" style="margin-top:20px">
-      <div class="alerta-hist-header" onclick="toggleAlertaHist()">
-        <div class="sec-title" style="margin:0">✅ Concluídos (últimos 10 dias)</div>
-        <button class="hist-agenda-toggle">Mostrar / Ocultar</button>
-      </div>
-      <div id="alerta-hist-body" style="display:none">
-        <div class="alerts-list" id="alerts-hist-list" style="margin-top:10px"></div>
-      </div>
-    </div>
+    <div id="al-board" class="sv-b nf-b"></div>
+    <div id="al-feitos" style="display:none"></div>
   </div>
 
   <!-- CLIENTES -->
@@ -2504,15 +2495,15 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 <!-- MODAL ALERTA -->
 <div class="modal-bg" id="modal-alerta">
   <div class="modal">
-    <div class="mh"><div class="mt">Novo alerta</div><button class="mc" onclick="closeModal('modal-alerta')">×</button></div>
+    <div class="mh"><div class="mt" id="a-modal-titulo">Novo alerta</div><button class="mc" onclick="closeModal('modal-alerta')">×</button></div>
     <div class="fg">
       <div class="fgf"><label class="fl">Título *</label><input id="a-titulo" type="text" placeholder="Ex: Ligar para cliente XYZ"></div>
       <div class="fgf"><label class="fl">Descrição</label><textarea id="a-desc" placeholder="Detalhes..."></textarea></div>
       <div><label class="fl">Tipo</label><select id="a-tipo"><option value="warn">Atenção</option><option value="info">Informação</option><option value="danger">Urgente</option></select></div>
       <div><label class="fl">Data/hora</label><input id="a-data" type="datetime-local"></div>
-      <div><label class="fl">Responsável</label><select id="a-responsavel"><option value="">— Selecione —</option></select></div>
+      <div><label class="fl">Responsável</label><select id="a-responsavel"></select></div>
     </div>
-    <div class="mf"><button class="btn-cancel" onclick="closeModal('modal-alerta')">Cancelar</button><button class="btn-save" onclick="salvarAlerta()">Criar</button></div>
+    <div class="mf"><button class="btn-cancel" id="a-excluir" style="margin-right:auto;color:#A32D2D" onclick="excluirAlerta()">Excluir</button><button class="btn-cancel" onclick="closeModal('modal-alerta')">Cancelar</button><button class="btn-save" id="a-salvar" onclick="salvarAlerta()">Criar</button></div>
   </div>
 </div>
 
