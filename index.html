@@ -265,6 +265,7 @@
     }).filter(Boolean);
     const dados={
       numero: normNumero(document.getElementById('f-numero').value),
+      ano: Number(document.getElementById('f-ano').value)||anoNovo(),
       titulo, cliente,
       valor: valorToFloat(document.getElementById('f-valor').value),
       revisoes: window._revisoesProposta || [],
@@ -294,6 +295,7 @@
     } else {
       if(etapa===4&&!dados.data) dados.data=hojeLocal();
       await addDoc(collection(db,'propostas'),{...dados,...datasDaEtapa({etapa},etapa),hist:[{txt:'Proposta criada',ts:nowStr()}],followups:[],criadoEm:serverTimestamp()});
+      if(anoEscolhido()!=='todos')escolherAno(dados.ano);
       showToast('Proposta criada!');
     }
     closeModal('modal-proposta');
@@ -333,8 +335,9 @@
     editIdx=id;
     const p=propostas.find(x=>x.id===id);
     if(!p)return;
-    document.getElementById('modal-prop-title').textContent='Proposta'+(p.numero?' '+p.numero:'');
-    document.getElementById('f-numero').value=p.numero||'';
+    document.getElementById('modal-prop-title').textContent='Proposta'+(numeroDe(p)?' '+numeroDe(p):'');
+    document.getElementById('f-numero').value=numeroDe(p);
+    document.getElementById('f-ano').innerHTML=opcoesAno(anoDe(p));
     document.getElementById('f-acoes').style.display='flex';
     document.getElementById('f-titulo').value=p.titulo||'';
     document.getElementById('f-valor').value=p.valor?(Number(p.valor)).toLocaleString('pt-BR',{minimumFractionDigits:2}):'';
@@ -356,6 +359,7 @@
     renderRevisoesProposta();
     document.getElementById('modal-prop-title').textContent='Nova proposta';
     document.getElementById('f-numero').value='';
+    document.getElementById('f-ano').innerHTML=opcoesAno(anoNovo());
     document.getElementById('f-acoes').style.display='none';
     document.getElementById('f-titulo').value='';
     document.getElementById('f-valor').value='';
@@ -828,7 +832,24 @@
   const diaMes=iso=>{const [a,m,d]=iso.split('-');return `${d}/${m}`+(a!==hojeLocal().slice(0,4)&&diasDesde(iso)>330?'/'+a:'');};
   function diasDesde(iso){const n=t=>{const [a,m,d]=t.split('-').map(Number);return Date.UTC(a,m-1,d);};return Math.round((n(hojeLocal())-n(iso))/864e5);}
   /** "Orc 260-26" ou "260/2026" vira "260/26". Sem número, devolve o texto limpo. */
-  function normNumero(v){const t=String(v||'').trim();const m=t.match(/(\d{1,4})\s*[\/.-]\s*(\d{2,4})(?!\d)/);return m?`${m[1].padStart(3,'0')}/${m[2].slice(-2)}`:t;}
+  function normNumero(v){const t=String(v||'').trim();const m=t.match(/(\d{1,4})\s*[\/._-]\s*(\d{2,4})(?!\d)/);return m?`${m[1].padStart(3,'0')}/${m[2].slice(-2)}`:t;}
+  /** Propostas antigas trazem o número no título ("Orc_068_26_Porcelanato"). Separa só na tela; o cadastro não muda. */
+  function partesTitulo(p){
+    const t=String(p.titulo||''),m=t.match(/^\s*or[cç][a-z]*[\s._-]*(\d{1,4})[\s._\/-]+(\d{4}|\d{2})(?!\d)[\s._:-]*(.*)$/i);
+    const limpo=v=>v.replace(/_+/g,' ').replace(/\s+/g,' ').trim();
+    return {numero:p.numero||(m?`${m[1].padStart(3,'0')}/${m[2].slice(-2)}`:''),titulo:(m&&limpo(m[3]))||limpo(t)};
+  }
+  const numeroDe=p=>partesTitulo(p).numero,tituloDe=p=>partesTitulo(p).titulo;
+  // Ano do funil: o que já existia antes desta divisão é 2026; as propostas novas entram em 2027 ou no ano corrente.
+  const ANO_BASE=2026,anoDe=p=>Number(p.ano)||ANO_BASE,anoNovo=()=>Math.max(ANO_BASE+1,new Date().getFullYear());
+  let _funilAno=null;
+  const anosFunil=()=>[...new Set([ANO_BASE,anoNovo(),...propostas.map(anoDe)])].sort((a,b)=>b-a);
+  function anoEscolhido(){
+    if(_funilAno===null){let g=null;try{g=localStorage.getItem('vs-funil-ano');}catch(e){}_funilAno=g||String(new Date().getFullYear());}
+    return _funilAno;
+  }
+  window.escolherAno=v=>{_funilAno=String(v);try{localStorage.setItem('vs-funil-ano',_funilAno);}catch(e){}renderKanban();};
+  const opcoesAno=sel=>anosFunil().map(a=>`<option value="${a}" ${String(a)===String(sel)?'selected':''}>${a}</option>`).join('');
   const valorAtual=p=>{const r=p.revisoes||[];return Number(r.length?r[r.length-1].valor:p.valor)||0;};
   const reais=v=>'R$ '+Number(v).toLocaleString('pt-BR',{minimumFractionDigits:Number.isInteger(Number(v))?0:2,maximumFractionDigits:2});
   /** Data real do envio: a informada na proposta ou, se ela ainda não chegou, o dia em que foi movida para Enviados. */
@@ -865,7 +886,9 @@
 
   window.renderKanban=function(){
     const busca=semAcento(document.getElementById('funil-filtro-nome')?.value);
-    const lista=propostas.filter(p=>!p.arquivada&&(!busca||semAcento([p.numero,p.titulo,p.cliente].join(' ')).includes(busca)));
+    const ano=anoEscolhido();
+    document.getElementById('funil-ano').innerHTML=opcoesAno(ano)+`<option value="todos" ${ano==='todos'?'selected':''}>Todos os anos</option>`;
+    const lista=propostas.filter(p=>!p.arquivada&&(ano==='todos'||String(anoDe(p))===ano)&&(!busca||semAcento([numeroDe(p),tituloDe(p),p.cliente].join(' ')).includes(busca)));
     ['etapa','cliente'].forEach(v=>{
       const on=v===_funilVer,b=document.getElementById('fn-btn-'+v);
       b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);
@@ -885,10 +908,10 @@
       col.addEventListener('drop',e=>{e.preventDefault();col.classList.remove('drag-over');const id=dragId||e.dataTransfer.getData('text/plain');dragId=null;if(id)soltarEm(id,si);});
       col.innerHTML=`<div class="sth"><div class="stl"><span class="dot" style="background:${DOTS[si]}"></span><span class="stn">${STAGE_SHORT[si]}</span></div><span class="stc">${cards.length}</span></div>
         <div class="fn-soma">${soma?reais(soma):''}</div>`+cards.map(p=>{
-        const id=escH(p.id),v=valorAtual(p),revs=p.revisoes||[];
+        const id=escH(p.id),v=valorAtual(p),revs=p.revisoes||[],no=numeroDe(p);
         return `<div class="card" style="border-left-color:${DOTS[si]}" draggable="true" tabindex="0" data-id="${id}" ondragstart="startDrag(event,'${id}')" ondragend="endDrag(event)" onclick="openEditModal('${id}')" onkeydown="if(event.key==='Enter'&&event.target===this)openEditModal('${id}')">
-          ${p.numero||revs.length?`<div class="fn-no">${escH(p.numero||'')}${revs.length?`${p.numero?' · ':''}${escH(revs[revs.length-1].rev)}`:''}</div>`:''}
-          <div class="card-title">${escH(p.titulo)}</div>
+          ${no||revs.length?`<div class="fn-no">${escH(no)}${revs.length?`${no?' · ':''}${escH(revs[revs.length-1].rev)}`:''}</div>`:''}
+          <div class="card-title">${escH(tituloDe(p))}</div>
           <div class="card-client">${escH(p.cliente)}</div>
           <div class="card-value">${v?reais(v):'Valor a definir'}</div>
           ${situacaoHtml(p)}
@@ -905,9 +928,9 @@
       const ps=g.ps.sort((a,b)=>ORDEM_FUNIL.indexOf(colunaDe(a))-ORDEM_FUNIL.indexOf(colunaDe(b)));
       return `<div class="fn-cl"><div class="fn-cl-h"><b>${escH(g.nome)}</b><span>${ps.length} ${ps.length===1?'proposta':'propostas'}</span></div>${ps.map(p=>{
         const e=colunaDe(p),v=valorAtual(p),id=escH(p.id);
-        return `<div class="fn-li" tabindex="0" onclick="openEditModal('${id}')" onkeydown="if(event.key==='Enter'&&event.target===this)openEditModal('${id}')"><span class="fn-no">${escH(p.numero||'')}</span><span class="ti">${escH(p.titulo)}</span><span class="et"><i style="background:${DOTS[e]}"></i>${STAGE_SHORT[e]}</span><span>${situacaoHtml(p)||(e===2?'Ainda não enviada':'')}</span><span class="va">${v?reais(v):'Valor a definir'}</span></div>`;
+        return `<div class="fn-li" tabindex="0" onclick="openEditModal('${id}')" onkeydown="if(event.key==='Enter'&&event.target===this)openEditModal('${id}')"><span class="fn-no">${escH(numeroDe(p))}</span><span class="ti">${escH(tituloDe(p))}</span><span class="et"><i style="background:${DOTS[e]}"></i>${STAGE_SHORT[e]}</span><span>${situacaoHtml(p)||(e===2?'Ainda não enviada':'')}</span><span class="va">${v?reais(v):'Valor a definir'}</span></div>`;
       }).join('')}</div>`;
-    }).join('')||'<div class="empty">Nenhuma proposta encontrada.</div>';
+    }).join('')||'<div class="empty">Nenhuma proposta neste ano ou nesta busca.</div>';
   }
 
   window.rotuloData=()=>{
@@ -929,7 +952,7 @@
   window.marcarGanhou=async(id)=>{
     const p=propostas.find(x=>x.id===id);
     if(!p||!await moverProposta(id,6)||p.obraId||!podeCadastrarObra())return;
-    document.getElementById('ganhou-txt').innerHTML=`<b>${escH(p.titulo)}</b> foi para Ganho. ${p.pacoteObra?'O cadastro da obra já vem com as etapas, tarefas e valores do orçamento. Falta só a data de início.':'Esta proposta não tem o arquivo do orçamento. Você pode escolher o arquivo ou preencher a obra à mão.'}`;
+    document.getElementById('ganhou-txt').innerHTML=`<b>${escH(tituloDe(p))}</b> foi para Ganho. ${p.pacoteObra?'O cadastro da obra já vem com as etapas, tarefas e valores do orçamento. Falta só a data de início.':'Esta proposta não tem o arquivo do orçamento. Você pode escolher o arquivo ou preencher a obra à mão.'}`;
     document.getElementById('ganhou-ok').onclick=()=>{closeModal('modal-ganhou');cadastrarObraDaProposta(id);};
     document.getElementById('modal-ganhou').classList.add('open');
   };
@@ -937,7 +960,7 @@
   window.abrirPerdeu=(id)=>{
     const p=propostas.find(x=>x.id===id);if(!p)return;
     _perdaId=id;
-    document.getElementById('perdeu-txt').textContent=[p.numero,p.titulo].filter(Boolean).join(' · ');
+    document.getElementById('perdeu-txt').textContent=[numeroDe(p),tituloDe(p)].filter(Boolean).join(' · ');
     document.getElementById('perdeu-obs').value='';
     document.getElementById('modal-perdeu').classList.add('open');
   };
@@ -957,7 +980,7 @@
       const g=await carregarGO();
       location.hash='#acompanhamento';
       await g.rotear([]);
-      await window.GO.novaObra({propostaId:id,numero:p.numero||'',nome:p.titulo||'',cliente:p.cliente||'',pacote:p.pacoteObra||null,nomeArquivo:p.pacoteArquivo||'',
+      await window.GO.novaObra({propostaId:id,numero:numeroDe(p),nome:tituloDe(p),cliente:p.cliente||'',pacote:p.pacoteObra||null,nomeArquivo:p.pacoteArquivo||'',
         aoCriar:(obraId,obraNome)=>updateDoc(doc(db,'propostas',id),{obraId,obraNome,pacoteObra:null,hist:[...((propostas.find(x=>x.id===id)||p).hist||[]),{txt:'Obra cadastrada: '+obraNome,ts:nowStr()}]})});
     }catch(e){console.error(e);showToast('Não foi possível abrir o cadastro da obra.');}
   };
@@ -982,7 +1005,7 @@
   }
   function acharPropostas(numero){
     if(!/^\d{3,4}\/\d{2}$/.test(numero))return [];
-    return propostas.filter(p=>!p.arquivada&&(p.numero?normNumero(p.numero)===numero:[...String(p.titulo||'').matchAll(/(?<!\d)(\d{3,4})\s*[\/.-]\s*(\d{2,4})(?!\d)/g)].some(m=>normNumero(m[0])===numero)));
+    return propostas.filter(p=>!p.arquivada&&(numeroDe(p)?normNumero(numeroDe(p))===numero:[...String(p.titulo||'').matchAll(/(?<!\d)(\d{3,4})\s*[\/._-]\s*(\d{2,4})(?!\d)/g)].some(m=>normNumero(m[0])===numero)));
   }
   async function lerImportacao(f){
     const erro=document.getElementById('imp-erro'),corpo=document.getElementById('imp-corpo'),ok=document.getElementById('imp-ok');
@@ -999,12 +1022,12 @@
       _imp={texto:JSON.stringify(pk),arquivo:f.name,numero,titulo:pk.obra.nome.trim(),clienteNome:String(og.cliente||'').trim(),valor};
       const nTar=pk.tarefas.filter(t=>t.tipo!=='etapa'&&t.tipo!=='subetapa').length;
       corpo.innerHTML=`<div class="fn-resumo"><b>${escH([numero,_imp.titulo].filter(Boolean).join(' · '))}</b><br>${reais(valor)} · ${nTar} tarefas${pk.cronograma?.semanas?` · ${Number(pk.cronograma.semanas)} semanas`:''}${soma&&Math.abs(soma-valor)>1?`<br><span class="fn-erro">A soma dos itens (${reais(soma)}) é diferente do valor da proposta. Confira o orçamento.</span>`:''}</div>
-        ${iguais.length?`<div><label class="fl" for="imp-destino">Já existe proposta com este número</label><select id="imp-destino">${iguais.map(p=>`<option value="${escH(p.id)}">Atualizar: ${escH(p.titulo)} (${STAGE_SHORT[p.etapa]||''}, ${reais(valorAtual(p))})</option>`).join('')}<option value="">Cadastrar como outra proposta</option></select></div><div class="fn-dica" id="imp-efeito"></div>`:''}
+        ${iguais.length?`<div><label class="fl" for="imp-destino">Já existe proposta com este número</label><select id="imp-destino">${iguais.map(p=>`<option value="${escH(p.id)}">Atualizar: ${escH(tituloDe(p))} (${STAGE_SHORT[p.etapa]||''}, ${reais(valorAtual(p))})</option>`).join('')}<option value="">Cadastrar como outra proposta</option></select></div><div class="fn-dica" id="imp-efeito"></div>`:''}
         <div id="imp-cl-wrap"><label class="fl" for="imp-cliente">Cliente</label><select id="imp-cliente"><option value="">Selecione um cliente...</option>${_imp.clienteNome&&!cl?`<option value="novo">Cadastrar cliente novo: ${escH(_imp.clienteNome)}</option>`:''}${clientes.map(c=>`<option value="${escH(c.id)}" ${cl&&cl.id===c.id?'selected':''}>${escH(c.nome)}${c.unidade?' — '+escH(c.unidade):''}</option>`).join('')}</select>${cl?'':`<div class="fn-dica" style="margin-top:5px">No arquivo: ${escH(_imp.clienteNome||'sem cliente')}. Escolha o cliente certo.</div>`}</div>
-        <div><label class="fl" for="imp-data">Data de envio ao cliente</label><input id="imp-data" type="date" max="${hojeLocal()}" value="${dt&&dt<=hojeLocal()?dt:hojeLocal()}"></div>`;
+        <div class="fn-par"><div id="imp-ano-wrap"><label class="fl" for="imp-ano">Ano no funil</label><select id="imp-ano">${opcoesAno(anoNovo())}</select></div><div><label class="fl" for="imp-data">Data de envio ao cliente</label><input id="imp-data" type="date" max="${hojeLocal()}" value="${dt&&dt<=hojeLocal()?dt:hojeLocal()}"></div></div>`;
       const efeito=()=>{
         const p=propostas.find(x=>x.id===document.getElementById('imp-destino')?.value);
-        document.getElementById('imp-cl-wrap').style.display=p?'none':'block';
+        document.getElementById('imp-cl-wrap').style.display=document.getElementById('imp-ano-wrap').style.display=p?'none':'block';
         const el=document.getElementById('imp-efeito');if(!el)return;
         const v=p&&valorAtual(p);
         el.textContent=!p?'':!v?'O valor da proposta será preenchido.':Math.abs(v-valor)<.01?'O valor é o mesmo. Só o arquivo e a data serão atualizados.':`Entra como Rev${String((p.revisoes||[]).length+1).padStart(2,'0')}: de ${reais(v)} para ${reais(valor)}.`;
@@ -1034,9 +1057,11 @@
       }else{
         const sel=document.getElementById('imp-cliente').value;
         if(!sel){erro.textContent='Selecione o cliente.';ok.disabled=false;return;}
+        const anoImp=Number(document.getElementById('imp-ano').value)||anoNovo();
         let nome=clientes.find(c=>c.id===sel)?.nome;
         if(sel==='novo'){nome=_imp.clienteNome;if(!clientes.some(c=>c.nome===nome))await addDoc(collection(db,'clientes'),{nome,unidade:'',cnpj:'',telefone:'',email:'',obs:'',contatos:[],criadoEm:serverTimestamp()});}
-        await addDoc(collection(db,'propostas'),{...pacote,titulo:_imp.titulo,cliente:nome,valor:_imp.valor,revisoes:[],etapa:4,produtos:[],contatos:[],compradorId:'',compradorNome:'',obs:'',hist:[{txt:'Proposta importada do orçamento',ts:nowStr()}],followups:[],criadoEm:serverTimestamp()});
+        await addDoc(collection(db,'propostas'),{...pacote,ano:anoImp,titulo:_imp.titulo,cliente:nome,valor:_imp.valor,revisoes:[],etapa:4,produtos:[],contatos:[],compradorId:'',compradorNome:'',obs:'',hist:[{txt:'Proposta importada do orçamento',ts:nowStr()}],followups:[],criadoEm:serverTimestamp()});
+        if(anoEscolhido()!=='todos')escolherAno(anoImp);
         showToast('Proposta importada para Enviados!');
       }
       closeModal('modal-importar');_imp=null;
@@ -1061,32 +1086,35 @@
   }
   function renderDashboard(){
     const alvo=document.getElementById('painel-comercial');if(!alvo)return;
-    const hoje=hojeLocal(),[ano,mes]=hoje.split('-').map(Number);
+    const hoje=hojeLocal(),filtro=anoEscolhido();
+    // Ano já encerrado: os meses do painel terminam em dezembro dele.
+    let [ano,mes]=hoje.split('-').map(Number);if(Number(filtro)<ano){ano=Number(filtro);mes=12;}
+    const periodo=filtro==='todos'?'em 12 meses':'em '+filtro,noPeriodo=m=>filtro!=='todos'||(m&&m>=inicio12);
     const chaveMes=n=>{const d=new Date(ano,mes-1-n,1);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;};
     const este=chaveMes(0),anterior=chaveMes(1),inicio12=chaveMes(11);
-    const ps=propostas.filter(p=>!p.arquivada).map(p=>{
+    const ps=propostas.filter(p=>!p.arquivada&&(filtro==='todos'||String(anoDe(p))===filtro)).map(p=>{
       const e=colunaDe(p);
       return {p,e,valor:valorAtual(p),envio:e===2?'':dataEnvio(p).slice(0,7),
         ganho:e===6?mesResposta(p,'mesGanho','dataGanho',6):'',perda:e===7?mesResposta(p,'mesPerdido','dataPerdido',7):''};
     });
     const abertas=ps.filter(x=>x.e<6),orc=ps.filter(x=>x.e===2),noMes=(c,m)=>ps.filter(x=>x[c]===m);
     const ganhasMes=noMes('ganho',este),env=noMes('envio',este).length,envAnt=noMes('envio',anterior).length;
-    const g12=ps.filter(x=>x.ganho>=inicio12&&x.ganho).length,perd12=ps.filter(x=>x.perda>=inicio12&&x.perda),p12=perd12.length;
+    const g12=ps.filter(x=>x.e===6&&noPeriodo(x.ganho)).length,perd12=ps.filter(x=>x.e===7&&noPeriodo(x.perda)),p12=perd12.length;
     const quadro=(t,v,s)=>`<div class="pn-q"><span>${t}</span><b>${v}</b><small>${s}</small></div>`;
 
     // O que pede uma ação
     const itens=[];
     orc.filter(x=>x.p.data&&diasDesde(x.p.data)>=-3).sort((a,b)=>a.p.data.localeCompare(b.p.data)).forEach(({p})=>{
-      const n=diasDesde(p.data),nome=p.numero?`o orçamento ${escH(p.numero)}`:'o orçamento';
-      itens.push([n>0?'v':'a',n>0?`Envio atrasado: ${escH(p.numero||p.titulo)}`:`Enviar ${nome} ${n===0?'hoje':n===-1?'até amanhã':'até '+diaMes(p.data)}`,
-        [n>0&&!p.numero?'':p.titulo,p.cliente,n>0?'era para '+diaMes(p.data):''],`openEditModal('${escH(p.id)}')`,'Abrir']);
+      const n=diasDesde(p.data),nome=numeroDe(p)?`o orçamento ${escH(numeroDe(p))}`:'o orçamento';
+      itens.push([n>0?'v':'a',n>0?`Envio atrasado: ${escH(numeroDe(p)||tituloDe(p))}`:`Enviar ${nome} ${n===0?'hoje':n===-1?'até amanhã':'até '+diaMes(p.data)}`,
+        [n>0&&!numeroDe(p)?'':tituloDe(p),p.cliente,n>0?'era para '+diaMes(p.data):''],`openEditModal('${escH(p.id)}')`,'Abrir']);
     });
     alertas.filter(a=>!a.feito&&a.data&&a.data.split('T')[0]<=hoje).sort((a,b)=>a.data.localeCompare(b.data)).forEach(a=>{
       const [d,h]=a.data.split('T'),velho=d<hoje;
       itens.push([velho||a.tipo==='danger'?'v':a.tipo==='warn'?'a':'z',`${velho?'Alerta de '+diaMes(d):'Alerta de hoje'}: ${escH(a.titulo)}`,[h&&h.slice(0,5),a.responsavelNome],`abrirConcluirAlerta('${escH(a.id)}')`,'Concluir']);
     });
-    if(podeCadastrarObra()) ps.filter(x=>x.e===6&&!x.p.obraId&&x.p.srvStatus!=='concluido'&&x.ganho>=anterior).forEach(({p})=>
-      itens.push(['z','Proposta ganha sem obra cadastrada',[[p.numero,p.titulo].filter(Boolean).join(' '),p.cliente],`cadastrarObraDaProposta('${escH(p.id)}')`,'Cadastrar']));
+    if(podeCadastrarObra()) ps.filter(x=>x.e===6&&!x.p.obraId&&x.p.srvStatus!=='concluido'&&anoDe(x.p)>ANO_BASE&&x.ganho>=anterior).forEach(({p})=>
+      itens.push(['z','Proposta ganha sem obra cadastrada',[[numeroDe(p),tituloDe(p)].filter(Boolean).join(' '),p.cliente],`cadastrarObraDaProposta('${escH(p.id)}')`,'Cadastrar']));
     const MAX=6,acoes=itens.slice(0,MAX).map(([cor,t,sub,acao,botao])=>`<div class="pn-i"><i class="${cor}"></i><div><b>${t}</b><span>${sub.filter(Boolean).map(escH).join(' · ')}</span></div><button class="fn-link" onclick="${acao}">${botao}</button></div>`).join('')
       +(itens.length>MAX?`<div class="pn-mais">e mais ${itens.length-MAX}</div>`:'');
 
@@ -1100,17 +1128,17 @@
     const maxMes=Math.max(1,...meses.flatMap(m=>[m.e,m.g])),col=(n,c)=>`<div><span>${n}</span><p class="${c}" style="height:${n/maxMes*112}px"></p></div>`;
 
     const cl=new Map();
-    ps.filter(x=>x.e!==2&&((x.envio||x.ganho||x.perda)>=inicio12||[4,0,5].includes(x.e))).forEach(x=>{
+    ps.filter(x=>x.e!==2&&(noPeriodo(x.envio||x.ganho||x.perda)||[4,0,5].includes(x.e))).forEach(x=>{
       const k=semAcento(x.p.cliente);if(!cl.has(k))cl.set(k,{nome:x.p.cliente||'Sem cliente',t:0,g:0,p:0,a:0,v:0});
       const c=cl.get(k);c.t++;if(x.e===6){c.g++;c.v+=x.valor;}else if(x.e===7)c.p++;else c.a++;
     });
     const cls=[...cl.values()].sort((a,b)=>b.t-a.t||b.v-a.v||a.nome.localeCompare(b.nome,'pt-BR'));
 
-    alvo.innerHTML=`<div class="pn-g pn-4">
+    alvo.innerHTML=`<div class="fn-top"><div class="fn-titulo">Painel</div><select class="fn-ano" aria-label="Ano do painel" onchange="escolherAno(this.value)">${opcoesAno(filtro)}<option value="todos" ${filtro==='todos'?'selected':''}>Todos os anos</option></select></div><div class="pn-g pn-4">
       ${quadro('Propostas em aberto',abertas.length,`${orc.length} em orçamento, ${plural(abertas.length-orc.length,'enviada','enviadas')}`)}
       ${quadro('Enviadas em '+NOMES_MES[mes-1],env,`${envAnt} em ${NOMES_MES[Number(anterior.slice(5))-1]}`)}
       ${quadro('Ganhas em '+NOMES_MES[mes-1],ganhasMes.length,ganhasMes.length?milReais(ganhasMes.reduce((a,x)=>a+x.valor,0)):'Nenhuma ainda')}
-      ${g12+p12?quadro('De cada 10 respondidas',`ganhamos ${Math.round(g12/(g12+p12)*10)}`,`${plural(g12,'ganha','ganhas')} e ${plural(p12,'perdida','perdidas')} em 12 meses`):quadro('De cada 10 respondidas','—','Sem respostas em 12 meses')}
+      ${g12+p12?quadro('De cada 10 respondidas',`ganhamos ${Math.round(g12/(g12+p12)*10)}`,`${plural(g12,'ganha','ganhas')} e ${plural(p12,'perdida','perdidas')} ${periodo}`):quadro('De cada 10 respondidas','—','Sem respostas '+periodo)}
     </div>
     <div class="pn-g pn-2">
       <section class="pn-c"><h3>Precisa de você</h3>${acoes||'<div class="pn-vazio">Nada pendente agora.</div>'}</section>
@@ -1119,9 +1147,9 @@
     <div class="pn-g pn-2">
       <section class="pn-c"><div class="pn-h"><h3>Enviadas e ganhas por mês</h3><span><i class="ce"></i>Enviadas<i class="cg"></i>Ganhas</span></div>
         <div class="pn-m">${meses.map(m=>`<div class="pn-mes" title="${m.nome}: ${plural(m.e,'enviada','enviadas')}, ${plural(m.g,'ganha','ganhas')}"><section>${col(m.e,'ce')}${col(m.g,'cg')}</section><small>${m.nome.slice(0,3)}</small></div>`).join('')}</div></section>
-      <section class="pn-c"><h3>Por que perdemos, em 12 meses</h3>${p12?motivos.map(([m,n])=>barra(m,n,null,maxM)).join(''):'<div class="pn-vazio">Nenhuma proposta perdida no período.</div>'}</section>
+      <section class="pn-c"><h3>Por que perdemos ${periodo}</h3>${p12?motivos.map(([m,n])=>barra(m,n,null,maxM)).join(''):'<div class="pn-vazio">Nenhuma proposta perdida no período.</div>'}</section>
     </div>
-    <section class="pn-c"><div class="pn-h"><h3>Clientes, em 12 meses</h3>${cls.length>8?`<button class="fn-link" onclick="verTodosClientes()">Ver todos os ${cls.length}</button>`:''}</div>
+    <section class="pn-c"><div class="pn-h"><h3>Clientes ${periodo}</h3>${cls.length>8?`<button class="fn-link" onclick="verTodosClientes()">Ver todos os ${cls.length}</button>`:''}</div>
       ${cls.length?`<div class="pn-tw"><table class="pn-t"><tr><th>Cliente</th><th>Enviadas</th><th>Ganhas</th><th>Perdidas</th><th>Aguardando</th><th>Valor ganho</th></tr>${cls.slice(0,8).map(c=>`<tr><td>${escH(c.nome)}</td><td>${c.t}</td><td>${c.g}</td><td>${c.p}</td><td>${c.a}</td><td>${c.v?milReais(c.v):'—'}</td></tr>`).join('')}</table></div>`:'<div class="pn-vazio">Nenhuma proposta enviada ainda.</div>'}</section>`;
   }
   window.verTodosClientes=()=>{showPanel('funil',document.querySelector('.tab[onclick*="\'funil\'"]'));verFunil('cliente');};
@@ -1497,8 +1525,8 @@
 
   // ---- EXPORT ----
   window.exportCSV=()=>{
-    const header=['Número','Título','Cliente','Valor (R$)','Produtos','Etapa','Data Envio','Observações'];
-    const rows=propostas.map(p=>[p.numero,p.titulo,p.cliente,p.valor,(Array.isArray(p.produtos)?p.produtos:p.produto?[p.produto]:[]).join('|'),STAGES[p.etapa]||'',p.data,p.obs].map(v=>`"${(v||'').toString().replace(/"/g,'""')}"`).join(','));
+    const header=['Ano','Número','Título','Cliente','Valor (R$)','Produtos','Etapa','Data Envio','Observações'];
+    const rows=propostas.map(p=>[anoDe(p),numeroDe(p),p.titulo,p.cliente,p.valor,(Array.isArray(p.produtos)?p.produtos:p.produto?[p.produto]:[]).join('|'),STAGES[p.etapa]||'',p.data,p.obs].map(v=>`"${(v||'').toString().replace(/"/g,'""')}"`).join(','));
     const csv=[header.join(','),...rows].join('\n');
     const a=document.createElement('a');a.href='data:text/csv;charset=utf-8,\uFEFF'+encodeURIComponent(csv);a.download='propostas_vieira_silva.csv';a.click();showToast('CSV exportado!');
   };
@@ -1831,37 +1859,40 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .ce{background:#2a78d6}.cg{background:#1d9e75}
 .pn-tw{overflow-x:auto}.pn-t{width:100%;border-collapse:collapse;font-size:13px;color:#41526b}.pn-t th{font-weight:600;font-size:12px;color:#5b6b82;text-align:right;padding:0 0 8px 14px;white-space:nowrap}.pn-t td{text-align:right;padding:10px 0 10px 14px;border-top:1px solid #edf1f7;white-space:nowrap}.pn-t :is(td,th):first-child{text-align:left;padding-left:0;white-space:normal;min-width:120px}.pn-t td:first-child{font-weight:700;color:#1a1a1a}
 @media(max-width:900px){.pn-4{grid-template-columns:1fr 1fr}.pn-2{grid-template-columns:minmax(0,1fr)}.pn-q b{font-size:21px}}
-.fn-top{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
-.fn-titulo{font-size:18px;font-weight:700;color:#1a1a1a}
+.fn-par{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fn-ano{font-family:inherit;font-size:12px;font-weight:700;color:var(--vs-blue-dark);border:1px solid #d5deea;border-radius:8px;padding:6px 8px;background:#fff;cursor:pointer}
+.fn-top{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+.fn-titulo{font-size:15px;font-weight:700;color:#1a1a1a}
 .fn-seg{display:flex;background:#dfe7f3;border-radius:9px;padding:3px}
-.fn-seg button{font-family:inherit;font-size:13px;font-weight:600;padding:7px 16px;border:none;border-radius:7px;background:transparent;color:#51617a;cursor:pointer}
+.fn-seg button{font-family:inherit;font-size:12px;font-weight:600;padding:5px 12px;border:none;border-radius:7px;background:transparent;color:#51617a;cursor:pointer}
 .fn-seg button.on{background:#fff;color:var(--vs-blue-dark);box-shadow:0 1px 3px rgba(0,0,0,.12)}
-.fn-top input{flex:0 1 230px;min-width:150px;font-family:inherit;font-size:13px;border:1px solid #d5deea;border-radius:9px;padding:8px 12px;background:#fff;color:#1a1a1a}
+.fn-top .btn-new,.fn-top .btn-export{padding:6px 12px}
+.fn-top input{flex:0 1 210px;min-width:150px;font-family:inherit;font-size:12px;border:1px solid #d5deea;border-radius:8px;padding:6px 11px;background:#fff;color:#1a1a1a}
 .fn-acoes{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}
-.fn-soma{font-size:12px;color:#5b6b82;margin:-2px 2px 9px;min-height:15px}
-.stage .card{padding:12px;cursor:pointer}
-.stage .card .card-title{font-size:14px;margin:2px 0}
-.stage .card .card-client{font-size:12px}
-.stage .card .card-value{font-size:14px;margin-top:4px}
-.fn-no{font-size:11px;color:#66758c;font-weight:600}
-.fn-envio{font-size:12px;color:#51617a;margin-top:8px}
-.fn-envio b{display:block;color:var(--vs-blue-dark);font-size:13px}
+.fn-soma{font-size:11px;color:#5b6b82;margin:-4px 2px 6px;min-height:14px}
+.stage .card{padding:8px 10px;cursor:pointer;margin-bottom:6px}
+.stage .card .card-title{font-size:12px;margin:1px 0;word-break:normal;overflow-wrap:break-word}
+.stage .card .card-client{font-size:11px;margin-bottom:1px}
+.stage .card .card-value{font-size:12px;margin-top:2px}
+.fn-no{font-size:10px;color:#5f6f86;font-weight:600}
+.fn-envio{font-size:11px;color:#51617a;margin-top:3px}
+.fn-envio b{color:var(--vs-blue-dark)}
 .fn-envio.atraso{color:#A32D2D;font-weight:600}
-.fn-resp{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:9px}
-.fn-resp button{font-family:inherit;font-size:12px;font-weight:700;padding:7px 4px;border:none;border-radius:7px;cursor:pointer}
+.fn-resp{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:6px}
+.fn-resp button{font-family:inherit;font-size:11px;font-weight:700;padding:4px;border:none;border-radius:6px;cursor:pointer}
 .fn-g{background:#EAF3DE;color:#3B6D11}.fn-g:hover{background:#d9ebc4}
 .fn-p{background:#FCEBEB;color:#A32D2D}.fn-p:hover{background:#f8d6d6}
 .fn-link{display:inline-block;background:none;border:none;padding:0;font-family:inherit;font-size:12px;font-weight:700;color:var(--vs-blue-light);cursor:pointer;text-align:left}
-.card .fn-link,.card .fn-motivo{margin-top:8px}
+.card .fn-link,.card .fn-motivo{margin-top:3px;font-size:11px}
 .fn-link:hover{text-decoration:underline}
 .fn-motivo{font-size:12px;color:#A32D2D}
-.fn-cl{background:#fff;border-radius:12px;margin-bottom:12px;box-shadow:0 1px 4px rgba(0,0,0,.07);overflow:hidden}
-.fn-cl-h{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px 18px;font-size:13px;color:#51617a;border-bottom:1px solid #e6ecf5}
-.fn-cl-h span{white-space:nowrap}.fn-cl-h b{font-size:16px;color:var(--vs-blue-dark)}
-.fn-li{display:grid;grid-template-columns:70px minmax(0,1.4fr) 160px minmax(0,1.3fr) 130px;gap:14px;align-items:center;padding:11px 18px;font-size:13px;color:#41526b;border-bottom:1px solid #f0f4f9;cursor:pointer}
+.fn-cl{background:#fff;border-radius:10px;margin-bottom:8px;box-shadow:0 1px 4px rgba(0,0,0,.07);overflow:hidden}
+.fn-cl-h{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 14px;font-size:12px;color:#51617a;border-bottom:1px solid #e6ecf5}
+.fn-cl-h span{white-space:nowrap}.fn-cl-h b{font-size:14px;color:var(--vs-blue-dark)}
+.fn-li{display:grid;grid-template-columns:70px minmax(0,1.4fr) 160px minmax(0,1.3fr) 130px;gap:12px;align-items:center;padding:7px 14px;font-size:12px;color:#41526b;border-bottom:1px solid #f0f4f9;cursor:pointer}
 .fn-li:last-child{border-bottom:none}.fn-li:hover{background:#f7faff}
 .fn-li .ti{font-weight:700;color:#1a1a1a}.fn-li .va{text-align:right;font-weight:700;color:var(--vs-blue-dark)}
-.fn-li .fn-envio{margin:0;font-size:13px}.fn-li .fn-envio b{display:inline}
+.fn-li .fn-envio{margin:0;font-size:12px}.fn-li .fn-envio b{display:inline}
 .fn-li .et i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}
 .fn-mais{display:flex;gap:4px;margin-right:auto}
 .fn-mais button{font-family:inherit;font-size:12px;background:none;border:none;color:var(--vs-blue-light);cursor:pointer;padding:8px 6px}
@@ -1869,6 +1900,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .fn-dica{font-size:13px;color:#51617a;line-height:1.5}
 .fn-erro{font-size:13px;color:#A32D2D}
 .fn-arq{align-self:flex-start;cursor:pointer}.fn-arq input{display:none!important}
+#main-app>.header{padding:8px 16px;margin-bottom:10px}#main-app>.tabs{margin-bottom:12px;padding:4px}#main-app>.tabs .tab{padding:6px 12px}
 #imp-corpo{display:flex;flex-direction:column;gap:12px}
 .fn-resumo{background:#f3f7fd;border-radius:9px;padding:12px 14px;font-size:13px;color:#41526b;line-height:1.6}
 .fn-resumo b{color:#1a1a1a}
@@ -2231,6 +2263,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   <div id="panel-funil" class="panel">
     <div class="fn-top">
       <div class="fn-titulo">Propostas</div>
+      <select id="funil-ano" class="fn-ano" aria-label="Ano das propostas" onchange="escolherAno(this.value)"></select>
       <div class="fn-seg" role="group" aria-label="Forma de ver as propostas">
         <button id="fn-btn-etapa" class="on" aria-pressed="true" onclick="verFunil('etapa')">Por etapa</button>
         <button id="fn-btn-cliente" aria-pressed="false" onclick="verFunil('cliente')">Por cliente</button>
@@ -2382,7 +2415,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   <div class="modal">
     <div class="mh"><div class="mt" id="modal-prop-title">Nova proposta</div><button class="mc" onclick="closeModal('modal-proposta')">×</button></div>
     <div class="fg">
-      <div><label class="fl">Número do orçamento</label><input id="f-numero" type="text" placeholder="Ex.: 261/27"></div>
+      <div class="fn-par"><div><label class="fl">Número do orçamento</label><input id="f-numero" type="text" placeholder="Ex.: 261/27"></div><div><label class="fl" for="f-ano">Ano no funil</label><select id="f-ano"></select></div></div>
       <div><label class="fl">Título *</label><input id="f-titulo" type="text" placeholder="Ex: Construção residencial Rua X"></div>
       <div><label class="fl">Cliente *</label><select id="f-cliente-sel"><option value="">Selecione um cliente...</option></select></div>
       <div>
