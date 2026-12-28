@@ -1,5 +1,5 @@
 // Descobre de qual tarefa do Cronograma o encarregado está falando no RDO.
-// É só sugestão, feita por comparação de palavras: quem aprova confirma. Sem tela e sem banco.
+// Comparação de palavras, sem custo: serve para juntar os RDOs da semana por tarefa. Sem tela e sem banco.
 
 const limpar = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const SOLTAS = new Set("a o as os um uma de do da dos das no na nos nas em e ou para por pelo pela com sem ate ao aos inclusive conforme tipo cor esp espessura lado parte area local servico servicos execucao executado executar feito feita fazer fizemos foi foram continuacao continuamos inicio iniciamos terminamos termino concluido concluida finalizado hoje dia obra andar pavimento sala geral".split(" "));
@@ -33,13 +33,4 @@ export function sugerirTarefa(texto, tarefas) {
   const [a, b] = notas;
   if (!a.achou || a.nota < .4 || (b && a.nota - b.nota < .06)) return null;
   return { id: a.id, certeza: a.nota };
-}
-const UND = { "m²": /^(m2|m²|metros? quadrados?)$/, "m³": /^(m3|m³|metros? cubicos?)$/, m: /^(m|metros?|ml|metros? lineares?)$/, kg: /^(kg|quilos?|kilos?)$/, un: /^(un|und|unid|unidades?|pecas?|pcs?)$/ };
-const unidade = u => { const x = limpar(u).trim(); return Object.keys(UND).find(k => UND[k].test(x) || limpar(k) === x) || x; };
-/** Quantidade dita no texto, só quando a unidade é a mesma da tarefa e aparece uma vez só. */
-export function quantidadeNoTexto(texto, und) {
-  const achadas = [];
-  for (const m of limpar(texto).matchAll(/(?<!\d[.,x]?)(?<!(?:^|[\s\d])x\s?)(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)\s*(metros? quadrados?|metros? cubicos?|metros? lineares?|metros?|m2|m²|m3|m³|ml|m|kg|quilos?|kilos?|unidades?|unid|und|un|pecas?|pcs?)(?![a-z0-9²³])(?!\s*(?:x|por|de (?:altura|comprimento|largura))\b)/g))
-    if (unidade(m[2]) === unidade(und)) achadas.push(Number(/\.\d{3}(\D|$)/.test(m[1]) ? m[1].replace(/\./g, "").replace(",", ".") : m[1].replace(",", ".")));
-  return achadas.length === 1 && achadas[0] > 0 ? achadas[0] : null;
 }

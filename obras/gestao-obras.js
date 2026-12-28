@@ -21,7 +21,7 @@ import {
   collection, doc, getDoc, getDocs, setDoc, updateDoc, onSnapshot, query, where,
   serverTimestamp, writeBatch, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
-import { sugerirTarefa, quantidadeNoTexto } from "./casar-tarefas.js";
+import { sugerirTarefa } from "./casar-tarefas.js";
 
 const LIB = {
   xlsx: "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js",
@@ -1155,7 +1155,7 @@ function renderCronograma() {
     <div class="ob-q"><b>${fimObra ? fmtData(fimObra).slice(0, 5) : "—"}</b><span>${falta == null ? "término não informado" : falta > 0 ? `término previsto, ${falta === 1 ? "falta 1 dia" : `faltam ${falta} dias`}` : falta === 0 ? "término previsto, é hoje" : feito >= 100 ? "término previsto" : `término previsto, passou ${-falta} ${falta === -1 ? "dia" : "dias"}`}</span></div>
   </div>
   <section class="go-sec cg">
-    <div class="cg-t"><h3>${u.cronFiltro === "atrasadas" ? "Tarefas atrasadas" : u.cronFiltro === "semana" ? "Tarefas desta semana" : "Etapas e tarefas"}</h3>${filtro ? `<button class="fn-link" onclick="GO.filtroCron('')">Ver tudo</button>` : `<button class="fn-link" onclick="GO.abrirTudoCron()">${u.cronAbertos.size ? "Fechar etapas" : "Abrir etapas"}</button>`}<span class="go-flex"></span>${C.perfil() === "admin" && window.temMedicaoObra?.(S.obraId) ? `<button class="btn-export" onclick="medirObra('${esc(S.obraId)}')">Medir a obra</button>` : ""}${P.gerir ? `<button class="btn-export" onclick="GO.editarCronograma()">Editar cronograma</button>` : ""}${trocaVisao()}</div>
+    <div class="cg-t"><h3>${u.cronFiltro === "atrasadas" ? "Tarefas atrasadas" : u.cronFiltro === "semana" ? "Tarefas desta semana" : "Etapas e tarefas"}</h3>${filtro ? `<button class="fn-link" onclick="GO.filtroCron('')">Ver tudo</button>` : `<button class="fn-link" onclick="GO.abrirTudoCron()">${u.cronAbertos.size ? "Fechar etapas" : "Abrir etapas"}</button>`}<span class="go-flex"></span>${C.perfil() === "admin" && window.temMedicaoObra?.(S.obraId) ? `<button class="btn-export" onclick="medirObra('${esc(S.obraId)}')">Medir a obra</button>` : ""}${P.gerir ? `<button class="btn-export" onclick="GO.editarCronograma()">Editar cronograma</button><button class="btn-save" onclick="GO.fecharSemana()">Fechar a semana</button>` : ""}${trocaVisao()}</div>
     <div class="cg-g">
       <div class="cg-r"><span></span><span class="cg-b">${riscos.filter(d => !temHoje || Math.abs(pos(d) - pos(hoje)) > (innerWidth <= 760 ? 15 : 8)).map(d => `<small style="left:${pos(d)}%">${fmtData(d).slice(0, 5)}</small>`).join("")}</span><span></span></div>
       <div class="cg-f" aria-hidden="true"><span></span><span class="cg-b">${riscos.map(d => `<i style="left:${pos(d)}%"></i>`).join("")}${temHoje ? `<b style="left:${(pos(hoje) + pos(somaDias(hoje, 1))) / 2}%"><small>hoje</small></b>` : ""}</span><span></span></div>
@@ -1745,6 +1745,113 @@ async function mover(id, dir) {
   } catch (e) { toast(erroMsg(e)); }
 }
 
+// ---------- Fechar a semana: uma vez por semana, quanto cada tarefa já tem de pronto ----------
+const segundaDe = d => somaDias(d, -((new Date(d + "T12:00").getDay() + 6) % 7));
+/** Junta o que os RDOs da semana contaram, por tarefa. Puro — testado separadamente. */
+export function rdosPorTarefa(rdos, tarefas, seg) {
+  const fim = somaDias(seg, 6), por = new Map(), soltos = [];
+  for (const r of rdos.filter(r => r.status !== "cancelado" && r.data >= seg && r.data <= fim).sort((a, b) => a.data.localeCompare(b.data))) for (const a of r.atividades || []) {
+    const texto = String(a.descricao || "").trim(); if (!texto) continue;
+    const id = tarefas.some(t => t.id === a.itemId) ? a.itemId : sugerirTarefa(texto, tarefas)?.id;
+    const nota = { data: r.data, texto };
+    if (id) por.set(id, [...(por.get(id) || []), nota]); else soltos.push(nota);
+  }
+  return { por, soltos };
+}
+function fecharSemana() {
+  // na segunda-feira o que se fecha é a semana que acabou
+  const hoje = hojeISO(), seg = segundaDe(hoje) === hoje ? somaDias(hoje, -7) : segundaDe(hoje);
+  S.semana = { seg, novos: new Map(), antes: new Map(), extras: new Set() };
+  desenharSemana();
+}
+const podeFechar = t => (t.modo || "manual") !== "producao" || Number(t.qtdPrevista) > 0;
+function desenharSemana() {
+  const W = S.semana, M = S.modelo, fim = somaDias(W.seg, 6), hoje = hojeISO();
+  const paraCasar = M.tarefas.map(t => ({ id: t.id, descricao: t.descricao, etapa: M.der.get(t.paiId)?.descricao, concluida: t.situacao === "concluida" }));
+  const { por, soltos } = rdosPorTarefa(S.rdos, paraCasar, W.seg);
+  const vistos = new Set(), pega = f => M.tarefas.filter(t => !vistos.has(t.id) && (f(t) || false)).map(t => (vistos.add(t.id), t));
+  const abertas = t => t.situacao !== "concluida" || W.novos.has(t.id);
+  const grupos = [
+    ["Com trabalho nos RDOs da semana", pega(t => por.has(t.id) && abertas(t))],
+    ["Previstas para a semana, sem registro nos RDOs", pega(t => daSemana(t, W.seg))],
+    ["Atrasadas de antes", pega(t => t.situacao !== "concluida" && t.fimPrev && t.fimPrev < W.seg)],
+    ["Incluídas por você", pega(t => W.extras.has(t.id) || W.novos.has(t.id))]
+  ].filter(([, l]) => l.length);
+  const linha = t => {
+    const av = Math.round((t.calc.avanco ?? 0) * 10) / 10, v = W.novos.get(t.id) ?? av, n = por.get(t.id) || [];
+    return `<div class="fs-t" data-id="${esc(t.id)}"><div class="fs-n"><b>${esc(t.codigo)}</b> ${esc(t.descricao)}</div>
+      ${n.length ? `<ul>${n.slice(0, 5).map(x => `<li><b>${fmtData(x.data).slice(0, 5)}</b> ${esc(x.texto)}</li>`).join("")}${n.length > 5 ? `<li>e mais ${n.length - 5}</li>` : ""}</ul>` : ""}
+      ${podeFechar(t) ? `<div class="fs-c"><input type="range" min="0" max="100" step="5" value="${v}" aria-label="Quanto está pronto: ${esc(t.descricao)}" style="--v:${v}%;--a:${av}%">
+        <label><input type="number" inputmode="decimal" min="0" max="100" value="${v}" aria-label="Porcentagem pronta">%</label><button class="btn-sm">Pronto</button></div><small>${v > av ? `Era ${fmtPct(av)}` : `Está em ${fmtPct(av)}`}</small>` : `<small class="r">Falta a quantidade prevista desta tarefa. Informe em Editar tarefa.</small>`}</div>`;
+  };
+  abrirModal({
+    titulo: "Fechar a semana", largura: "760px",
+    corpo: `<div class="fs-s"><button class="btn-sm" id="fs-ant" aria-label="Semana anterior">‹</button><b>${fmtData(W.seg).slice(0, 5)} a ${fmtData(fim).slice(0, 5)}</b><button class="btn-sm" id="fs-prox" aria-label="Próxima semana" ${somaDias(W.seg, 7) > hoje ? "disabled" : ""}>›</button></div>
+      <p class="fs-e">Marque mais ou menos quanto de cada tarefa já está pronto. O que você não mexer fica como está.</p>
+      ${grupos.map(([n, l]) => `<h4 class="fs-g">${n} <span class="go-muted">(${l.length})</span></h4>${l.map(linha).join("")}`).join("") || `<p class="ob-nada">Nenhuma tarefa nesta semana. Use a busca abaixo para escolher uma.</p>`}
+      ${soltos.length ? `<h4 class="fs-g">Nos RDOs, sem tarefa parecida</h4><ul class="fs-x">${soltos.map(x => `<li><b>${fmtData(x.data).slice(0, 5)}</b> ${esc(x.texto)}</li>`).join("")}</ul>` : ""}
+      <div class="go-picker"><input id="fs-busca" placeholder="Incluir outra tarefa: digite o código ou o nome" autocomplete="off"><div id="fs-sug" class="go-sug"></div></div>`,
+    rodape: `<div class="go-erro" id="fs-err" style="flex:1"></div><button class="btn-cancel" onclick="GO.fecharModal()">Cancelar</button><button class="btn-save" id="fs-ok"></button>`
+  });
+  const botao = () => { const n = W.novos.size; $("fs-ok").textContent = n ? `Salvar ${n} ${n === 1 ? "tarefa" : "tarefas"}` : "Salvar"; $("fs-ok").disabled = !n; };
+  document.querySelectorAll(".fs-t").forEach(el => {
+    const t = M.der.get(el.dataset.id), barra = el.querySelector("[type=range]"), num = el.querySelector("[type=number]"); if (!barra) return;
+    const av = Math.round((t.calc.avanco ?? 0) * 10) / 10;
+    const por = (v, origem) => {
+      v = Math.min(100, v); const menos = v < av || isNaN(v); if (menos) v = av;   // a semana só soma; correção para menos é na própria tarefa
+      if (v > av) { W.novos.set(t.id, v); W.antes.set(t.id, t.calc.avanco ?? 0); } else W.novos.delete(t.id);
+      barra.value = v; barra.style.setProperty("--v", v + "%"); if (origem !== num) num.value = v;
+      el.querySelector("small").textContent = menos && origem === num ? `Já estava em ${fmtPct(av)}. Para diminuir, abra a tarefa.` : v > av ? `Era ${fmtPct(av)}` : `Está em ${fmtPct(av)}`;
+      el.classList.toggle("on", v > av); botao();
+    };
+    if (W.novos.has(t.id)) el.classList.add("on");
+    barra.addEventListener("input", () => por(Number(barra.value), barra));
+    num.addEventListener("input", () => por(num.value === "" ? NaN : Number(num.value), num));
+    num.addEventListener("blur", () => { num.value = W.novos.get(t.id) ?? av; });
+    el.querySelector("button").onclick = () => por(100);
+  });
+  const mudar = n => { W.seg = somaDias(W.seg, n); desenharSemana(); };
+  $("fs-ant").onclick = () => mudar(-7); $("fs-prox").onclick = () => mudar(7);
+  const busca = $("fs-busca"), sug = $("fs-sug");
+  const procurar = () => {
+    const b = semAcento(busca.value.trim());
+    const l = M.tarefas.filter(t => !vistos.has(t.id) && t.situacao !== "concluida" && (!b || semAcento(t.codigo).includes(b) || semAcento(t.descricao).includes(b))).slice(0, 30);
+    sug.innerHTML = l.map(t => `<div class="go-sug-i" data-id="${esc(t.id)}"><b>${esc(t.codigo)}</b> ${esc(t.descricao)} <span class="go-muted">${fmtPct(t.calc.avanco)}</span></div>`).join("") || `<div class="go-sug-i go-muted">Nenhuma tarefa encontrada.</div>`;
+    sug.style.display = "block";
+  };
+  busca.addEventListener("input", procurar); busca.addEventListener("focus", procurar);
+  busca.addEventListener("blur", () => setTimeout(() => sug.style.display = "none", 150));
+  sug.onmousedown = e => { const id = e.target.closest("[data-id]")?.dataset.id; if (!id) return; e.preventDefault(); W.extras.add(id); desenharSemana(); document.querySelector(`.fs-t[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" }); };
+  $("fs-ok").onclick = salvarSemana; botao();
+}
+async function salvarSemana() {
+  const W = S.semana, hoje = hojeISO(), fim = somaDias(W.seg, 6), data = fim < hoje ? fim : hoje, ids = [...W.novos.keys()];
+  const motivo = `Fechamento da semana de ${fmtData(W.seg).slice(0, 5)} a ${fmtData(fim).slice(0, 5)}`;
+  if (ids.length > 90) { $("fs-err").textContent = "Salve no máximo 90 tarefas por vez."; return; }
+  $("fs-ok").disabled = true;
+  try {
+    await runTransaction(C.db, async tx => {
+      const lidos = [];
+      for (const id of ids) { const s = await tx.get(R("itens", id)); if (!s.exists()) throw new Error("Uma das tarefas não existe mais. Abra a semana de novo."); lidos.push([id, s.data()]); }
+      for (const [id, it] of lidos) {
+        const a = calcAvanco(it)?.avanco ?? 0, alvo = W.novos.get(id);
+        if (Math.abs(a - W.antes.get(id)) > 1e-6) throw new Error(`O avanço da tarefa ${it.codigo} mudou enquanto você preenchia. Abra a semana de novo.`);
+        const patch = {}, campos = {};
+        if ((it.modo || "manual") === "producao") {
+          const antes = Number(it.qtdExecutada) || 0, depois = arred(Number(it.qtdPrevista) * alvo / 100), lref = doc(COL("lancamentos"));
+          tx.set(lref, { tipo: "ajuste", itemId: id, codigo: it.codigo, qtd: arred(depois - antes), antes, depois, unidade: it.unidade || "", data, motivo, autorUid: uid(), autorNome: meuNome(), em: serverTimestamp() });
+          Object.assign(patch, { qtdExecutada: depois, ultimoLanc: lref.id }); campos.qtdExecutada = { antes, depois };
+        } else { patch.percentual = alvo; campos.percentual = { antes: Number(it.percentual) || 0, depois: alvo }; }
+        Object.assign(patch, autoDatasReais(it, patch, data));
+        tx.update(R("itens", id), { ...patch, atualizadoEm: serverTimestamp(), atualizadoPor: uid() });
+        const b = calcAvanco({ ...it, ...patch })?.avanco ?? 0;
+        regHist(tx, S.obraId, { alvoTipo: "item", alvoId: id, acao: "producao", resumo: motivo, campos: { ...campos, avanco: { antes: a, depois: b } } });
+        regSerie(tx, S.obraId, id, a, b, data);
+      }
+    });
+    fecharModal(); toast(ids.length === 1 ? "Semana fechada: 1 tarefa atualizada" : `Semana fechada: ${ids.length} tarefas atualizadas`);
+  } catch (e) { console.error(e); $("fs-err").textContent = erroMsg(e); $("fs-ok").disabled = false; }
+}
 async function ajustarProducao(id) {
   const it = S.itens.find(i => i.id === id); if (!it) return;
   const box = $("go-pergunta-box");
@@ -2110,42 +2217,12 @@ function copiaSemTs(v) {
 }
 const rdoEditavel = r => pode().registrar && ["rascunho", "enviado"].includes(r.status);
 
-const PRONTO = [[10, "Começou (10%)"], [25, "25%"], [50, "Metade"], [75, "75%"], [90, "Quase pronto (90%)"], [100, "Pronto"]];
-/** Quantidade do dia das atividades respondidas por "quanto já está pronto", sempre contra o acumulado atual da tarefa.
-    Duas atividades na mesma tarefa: vale a maior resposta, e a quantidade entra uma vez só. */
-export function acertarEstimadas(atividades, itens) {
-  let mudou = false;
-  const porItem = new Map();
-  for (const a of atividades || []) if (a.itemId) porItem.set(a.itemId, [...(porItem.get(a.itemId) || []), a]);
-  for (const [id, lista] of porItem) {
-    const it = itens.find(x => x.id === id), est = lista.filter(a => a.ate).sort((a, b) => b.ate - a.ate);
-    if (!it || !est.length) continue;
-    const digitada = lista.filter(a => !a.ate).reduce((s, a) => s + (parseNum(a.qtd) || 0), 0);
-    est.forEach((a, i) => {
-      const q = i ? 0 : Math.max(0, arred((Number(it.qtdPrevista) || 0) * a.ate / 100 - (Number(it.qtdExecutada) || 0) - digitada));
-      if (parseNum(a.qtd) !== q) { a.qtd = q; mudou = true; }
-    });
-  }
-  return mudou;
-}
-function rdoPronto(i, v) {
-  const a = S.rdoEd.v.atividades[i], it = S.itens.find(x => x.id === a?.itemId); if (!it) return;
-  if ((it.modo || "manual") === "producao") { a.ate = v; acertarEstimadas(S.rdoEd.v.atividades, S.itens); } else a.percentual = v;
-  delete a.exato; S.rdoEd.dirty = true; desenharRdoEditor();
-}
-function rdoExato(i) {
-  const a = S.rdoEd.v.atividades[i]; a.exato = true;
-  desenharRdoEditor(); $("obra-corpo").querySelector(`[data-k="atividades.${i}.qtd"],[data-k="atividades.${i}.percentual"]`)?.focus();
-}
-
 function desenharRdoEditor() {
   const ed = S.rdoEd; if (!ed) return;
   const r = ed.v, P = pode(), E = rdoEditavel(r), dis = E ? "" : "disabled";
   const M = S.modelo;
   const totMo = (r.maoDeObra || []).reduce((s, m) => s + (Number(m.qtd) || 0), 0);
   const opt = (lista, sel) => lista.map(x => `<option ${x === sel ? "selected" : ""}>${esc(x)}</option>`).join("");
-  const semTarefa = E && M.tarefas.length ? (r.atividades || []).filter(a => !a.itemId && !a.foraCron && (a.descricao || "").trim()) : [];
-  const sugestoes = new Map(semTarefa.map(a => [a, tarefaSugerida(a)]).filter(([, t]) => t));
   const ativ = (r.atividades || []).map((a, i) => {
     const it = a.itemId ? S.itens.find(x => x.id === a.itemId) : null;
     const prod = it && (it.modo || "manual") === "producao";
@@ -2157,29 +2234,13 @@ function desenharRdoEditor() {
       const apos = r.status === "aprovado" ? exe : arred(exe + (q > 0 ? q : 0));
       info = `Acumulado ${r.status === "aprovado" ? "" : "aprovado "}${fmtNum(exe)} / ${fmtNum(prev)} ${esc(it.unidade || "")}${r.status !== "aprovado" && q > 0 ? ` → após aprovação ${fmtNum(apos)}` : ""}${prev > 0 && apos > prev + 1e-9 ? ` <span class="go-alerta">▲ acima do previsto (${fmtPct(apos / prev * 100)})</span>` : ""}${prev <= 0 ? ` <span class="go-alerta">⚠️ sem quantidade prevista</span>` : ""}`;
     } else if (it) info = `Avanço atual ${fmtPct(Number(it.percentual) || 0)}`;
-    const falada = it && (a.descricao || "").trim() && a.descricao.trim() !== it.descricao;   // texto do encarregado, ligado a uma tarefa
-    const sug = sugestoes.get(a);
-    const falta = it && E && (prod ? !a.ate && !(parseNum(a.qtd) > 0) : a.percentual == null || a.percentual === "");
-    // Ninguém mede metro quadrado todo dia: quem aprova diz quanto da tarefa já está pronto, e o sistema faz a conta da quantidade.
-    const toque = it && E && (!prod || Number(it.qtdPrevista) > 0), atual = it ? calcAvanco(it)?.avanco ?? 0 : 0;
-    const marcado = prod ? a.ate : parseNum(a.percentual), exato = !toque || a.exato || (prod ? !a.ate && parseNum(a.qtd) > 0 : marcado != null && !PRONTO.some(([v]) => v === marcado));
-    if (toque && !exato) info = "";   // os botões já dizem tudo
-    const liga = !E || !M.tarefas.length || (a.itemId && !falada) ? (falada ? `<div class="go-liga"><span>Tarefa <b>${esc(it.codigo)}</b> ${esc(it.descricao)}</span></div>` : "")
-      : ed.escolher === i ? `<div class="go-picker"><input id="rdo-busca-ativ" placeholder="Qual tarefa do cronograma? Digite o código ou o nome" autocomplete="off"><div id="rdo-sug-ativ" class="go-sug"></div></div>`
-      : falada ? `<div class="go-liga ok"><span>✓ Tarefa <b>${esc(it.codigo)}</b> ${esc(it.descricao)}</span><button class="btn-sm" onclick="GO.rdoEscolher(${i})">Trocar</button><button class="btn-sm" onclick="GO.rdoDesligar(${i})">Tirar</button></div>`
-      : !(a.descricao || "").trim() ? ""
-      : sug ? `<div class="go-liga sug"><span>Parece ser <b>${esc(sug.codigo)}</b> ${esc(sug.descricao)}</span><button class="btn-sm go-sim" onclick="GO.rdoLigar(${i},'${esc(sug.id)}')">É essa</button><button class="btn-sm" onclick="GO.rdoEscolher(${i})">Outra</button><button class="btn-sm" onclick="GO.rdoDesligar(${i})">Nenhuma</button></div>`
-      : `<div class="go-liga"><span>${a.foraCron ? "Fora do cronograma: não muda o avanço" : "Ainda sem tarefa do cronograma"}</span><button class="btn-sm" onclick="GO.rdoEscolher(${i})">Escolher tarefa</button></div>`;
     return `<div class="go-ativ">
-      <div class="go-ativ-t">${(it && !falada) || (!it && a.codigo) ? `<span><b>${esc(it ? it.codigo : a.codigo)}</b> ${esc(it ? it.descricao : a.descricao)}</span>` : `<input data-k="atividades.${i}.descricao" value="${esc(a.descricao || "")}" placeholder="Descrição da atividade (sem tarefa vinculada)" ${dis}>`}
+      <div class="go-ativ-t">${it || a.codigo ? `<span><b>${esc(it ? it.codigo : a.codigo)}</b> ${esc(it ? it.descricao : a.descricao)}</span>` : `<input data-k="atividades.${i}.descricao" value="${esc(a.descricao || "")}" placeholder="Descrição da atividade (sem tarefa vinculada)" ${dis}>`}
         ${E ? `<button class="card-btn del" onclick="GO.rdoRemover('atividades',${i})" title="Remover">🗑</button>` : ""}</div>
-      ${liga}
-      ${toque ? `<div class="go-pronto${falta ? " falta" : ""}"><div class="fl">Quanto desta tarefa já está pronto? <span class="go-muted">Estava em ${fmtPct(atual)}</span></div>
-        <div class="go-pronto-b">${PRONTO.filter(([v]) => v > atual || v === marcado).map(([v, n]) => `<button class="btn-sm ${v === marcado ? "go-sim" : ""}" aria-pressed="${v === marcado}" onclick="GO.rdoPronto(${i},${v})">${n}</button>`).join("")}<button class="btn-sm" aria-pressed="${!!exato}" onclick="GO.rdoExato(${i})">Outro valor</button></div></div>` : ""}
       <div class="go-ativ-c">
-        ${!it || !exato ? "" : prod ? `<div class="fgf"><label class="fl">Quantidade executada no dia (${esc(it.unidade || "")})</label><input data-k="atividades.${i}.qtd" inputmode="decimal" value="${esc(String(a.qtd ?? "").replace(".", ","))}" ${dis}></div>`
-          : `<div class="fgf"><label class="fl">Avanço acumulado após o dia (%)</label><input data-k="atividades.${i}.percentual" inputmode="decimal" value="${esc(String(a.percentual ?? "").replace(".", ","))}" placeholder="${esc(String(it.percentual ?? 0))}" ${dis}></div>`}
-        ${it || a.obs ? `<div class="fgf go-flex"><label class="fl">Observação</label><input data-k="atividades.${i}.obs" value="${esc(a.obs || "")}" ${dis}></div>` : ""}
+        ${prod ? `<div class="fgf"><label class="fl">Quantidade executada no dia (${esc(it.unidade || "")})</label><input data-k="atividades.${i}.qtd" inputmode="decimal" value="${esc(a.qtd ?? "")}" ${dis}></div>`
+          : it ? `<div class="fgf"><label class="fl">Avanço acumulado após o dia (%)</label><input data-k="atividades.${i}.percentual" inputmode="decimal" value="${esc(a.percentual ?? "")}" placeholder="${esc(String(it.percentual ?? 0))}" ${dis}></div>` : ""}
+        <div class="fgf go-flex"><label class="fl">Observação</label><input data-k="atividades.${i}.obs" value="${esc(a.obs || "")}" ${dis}></div>
       </div>
       ${info ? `<div class="go-ativ-i">${info}</div>` : ""}</div>`;
   }).join("");
@@ -2230,7 +2291,6 @@ function desenharRdoEditor() {
     <datalist id="go-equips">${[...new Set(S.equip.map(e => e.nome))].map(n => `<option value="${esc(n)}">`).join("")}</datalist>
   </section>
   <section class="go-sec"><h3>Atividades realizadas</h3>
-    ${semTarefa.length ? `<div class="go-liga-todas"><span>${semTarefa.length === 1 ? "1 atividade ainda não está ligada" : `${semTarefa.length} atividades ainda não estão ligadas`} ao cronograma. Só o que está ligado muda o avanço da obra.</span>${sugestoes.size > 1 ? `<button class="btn-sm go-sim" onclick="GO.rdoLigarTodas()">Aceitar as ${sugestoes.size} sugestões</button>` : ""}</div>` : ""}
     ${ativ || '<div class="go-muted">Nenhuma atividade registrada.</div>'}
     ${E ? `<div class="go-picker"><input id="rdo-busca-tarefa" placeholder="🔎 Vincular tarefa: digite o código ou a descrição" autocomplete="off"><div id="rdo-sug" class="go-sug"></div></div>
       <button class="btn-sm" onclick="GO.rdoIncluir('atividades')">+ Atividade sem tarefa vinculada</button>` : ""}
@@ -2266,13 +2326,6 @@ function desenharRdoEditor() {
     const busca = $("rdo-busca-tarefa");
     busca.addEventListener("input", () => sugerirTarefas(busca.value));
     busca.addEventListener("focus", () => sugerirTarefas(busca.value));
-    const outra = $("rdo-busca-ativ");
-    if (outra) {
-      const abrir = () => sugerirTarefas(outra.value, ed.escolher);
-      outra.addEventListener("input", abrir); outra.addEventListener("focus", abrir);
-      outra.addEventListener("keydown", e => { if (e.key === "Escape") { ed.escolher = null; desenharRdoEditor(); } });
-      outra.focus();
-    }
   }
 }
 function acoesRdo(r, P) {
@@ -2296,7 +2349,6 @@ function rdoSet(path, valor) {
   const ks = path.split("."); let o = S.rdoEd.v;
   for (let i = 0; i < ks.length - 1; i++) { o[ks[i]] = o[ks[i]] ?? (/^\d+$/.test(ks[i + 1]) ? [] : {}); o = o[ks[i]]; }
   o[ks[ks.length - 1]] = valor;
-  if (ks[0] === "atividades" && ks[2] === "qtd") delete o.ate;   // digitou a quantidade: ela é que vale
   S.rdoEd.dirty = true;
 }
 function rdoIncluir(lista) {
@@ -2306,50 +2358,16 @@ function rdoIncluir(lista) {
     : lista === "materiais" ? { item: "", quantidade: "", urgente: false } : { itemId: null, descricao: "", obs: "" });
   S.rdoEd.dirty = true; desenharRdoEditor();
 }
-function rdoRemover(lista, i) { S.rdoEd.v[lista].splice(i, 1); S.rdoEd.dirty = true; S.rdoEd.escolher = null; desenharRdoEditor(); }
-/** Lista de tarefas para escolher. Com `i`, escolhe a tarefa da atividade i; sem ele, inclui uma atividade nova. */
-function sugerirTarefas(txt, i = null) {
-  const box = $(i == null ? "rdo-sug" : "rdo-sug-ativ"), campo = $(i == null ? "rdo-busca-tarefa" : "rdo-busca-ativ"); const b = semAcento(txt.trim());
-  const ja = new Set(i == null ? (S.rdoEd.v.atividades || []).map(a => a.itemId).filter(Boolean) : []);
+function rdoRemover(lista, i) { S.rdoEd.v[lista].splice(i, 1); S.rdoEd.dirty = true; desenharRdoEditor(); }
+function sugerirTarefas(txt) {
+  const box = $("rdo-sug"); const b = semAcento(txt.trim());
+  const ja = new Set((S.rdoEd.v.atividades || []).map(a => a.itemId).filter(Boolean));
   const lista = S.modelo.tarefas.filter(t => !ja.has(t.id) && (!b || semAcento(t.codigo).includes(b) || semAcento(t.descricao).includes(b)))
-    .sort((x, y) => (x.situacao === "concluida") - (y.situacao === "concluida") || (x.ordem ?? 0) - (y.ordem ?? 0)).slice(0, b ? 40 : 15);
-  box.innerHTML = lista.map(t => `<div class="go-sug-i" onmousedown="${i == null ? "GO.rdoVincular(" : `GO.rdoLigar(${i},`}'${esc(t.id)}')"><b>${esc(t.codigo)}</b> ${esc(t.descricao)} <span class="go-muted">${t.modo === "producao" ? `${fmtNum(t.qtdExecutada || 0)}/${fmtNum(t.qtdPrevista || 0)} ${esc(t.unidade || "")}` : fmtPct(t.calc.avanco)}</span></div>`).join("")
+    .sort((x, y) => (x.situacao === "concluida") - (y.situacao === "concluida") || (x.ordem ?? 0) - (y.ordem ?? 0)).slice(0, 15);
+  box.innerHTML = lista.map(t => `<div class="go-sug-i" onmousedown="GO.rdoVincular('${esc(t.id)}')"><b>${esc(t.codigo)}</b> ${esc(t.descricao)} <span class="go-muted">${t.modo === "producao" ? `${fmtNum(t.qtdExecutada || 0)}/${fmtNum(t.qtdPrevista || 0)} ${esc(t.unidade || "")}` : fmtPct(t.calc.avanco)}</span></div>`).join("")
     || `<div class="go-sug-i go-muted">Nenhuma tarefa encontrada.</div>`;
   box.style.display = "block";
-  campo.onblur = () => setTimeout(() => box.style.display = "none", 150);
-}
-/** Tarefa do cronograma que combina com o que o encarregado escreveu, ou null. */
-function tarefaSugerida(a) {
-  const igual = semAcento(a.descricao).trim();
-  // a correção pelo WhatsApp repete o texto de atividade já ligada: sugerir de novo contaria o serviço duas vezes
-  if ((S.rdoEd.v.atividades || []).some(x => x !== a && x.itemId && semAcento(x.descricao).trim() === igual)) return null;
-  const s = sugerirTarefa(a.descricao, S.modelo.tarefas.map(t => ({ id: t.id, descricao: t.descricao, etapa: S.itens.find(i => i.id === t.paiId)?.descricao, concluida: t.situacao === "concluida" })));
-  return s && S.modelo.tarefas.find(t => t.id === s.id);
-}
-/** Liga uma atividade já escrita a uma tarefa: o texto fica como está (é ele que vai no PDF) e a quantidade dita é aproveitada. */
-function ligarAtividade(a, t) {
-  const prod = (t.modo || "manual") === "producao", q = prod ? quantidadeNoTexto(`${a.descricao} ; ${a.obs || ""}`, t.unidade) : null;
-  Object.assign(a, { itemId: t.id, codigo: t.codigo, unidade: t.unidade || "", qtd: q == null ? "" : String(q).replace(".", ","), percentual: "" });
-  delete a.foraCron; delete a.ate; delete a.exato;
-}
-function rdoLigar(i, itemId) {
-  const a = S.rdoEd.v.atividades[i], t = S.itens.find(x => x.id === itemId); if (!a || !t) return;
-  if (!a.itemId && S.rdoEd.v.atividades.filter(x => x.itemId).length >= MAX_ATIV_RDO) { toast(`Limite de ${MAX_ATIV_RDO} tarefas por RDO`); return; }
-  ligarAtividade(a, t);
-  S.rdoEd.dirty = true; S.rdoEd.escolher = null; desenharRdoEditor();
-  setTimeout(() => $("obra-corpo").querySelectorAll(".go-ativ")[i]?.querySelector(".go-pronto.falta button")?.focus(), 30);
-}
-function rdoLigarTodas() {
-  const lista = S.rdoEd.v.atividades, cabe = MAX_ATIV_RDO - lista.filter(a => a.itemId).length;
-  const pares = lista.filter(a => !a.itemId && !a.foraCron && (a.descricao || "").trim()).map(a => [a, tarefaSugerida(a)]).filter(([, t]) => t).slice(0, cabe);
-  pares.forEach(([a, t]) => ligarAtividade(a, t));
-  S.rdoEd.dirty = true; S.rdoEd.escolher = null; desenharRdoEditor();
-}
-function rdoEscolher(i) { S.rdoEd.escolher = i; desenharRdoEditor(); }
-function rdoDesligar(i) {
-  Object.assign(S.rdoEd.v.atividades[i], { itemId: null, codigo: "", unidade: "", qtd: "", percentual: "", foraCron: true });
-  delete S.rdoEd.v.atividades[i].ate; delete S.rdoEd.v.atividades[i].exato;
-  S.rdoEd.dirty = true; S.rdoEd.escolher = null; desenharRdoEditor();
+  $("rdo-busca-tarefa").onblur = () => setTimeout(() => box.style.display = "none", 150);
 }
 function rdoVincular(itemId) {
   const t = S.itens.find(i => i.id === itemId); if (!t) return;
@@ -2399,7 +2417,7 @@ function normalizarRdo(v) {
     atividades: (v.atividades || []).filter(a => a.itemId || (a.descricao || "").trim()).map(a => {
       const rot = a.codigo ? `Atividade ${a.codigo}` : "Atividade";
       return { itemId: a.itemId || null, codigo: a.codigo || "", descricao: (a.descricao || "").trim(), unidade: a.unidade || "",
-        qtd: num(a.qtd, `${rot} — quantidade do dia`), percentual: num(a.percentual, `${rot} — avanço`, { max: 100 }), obs: (a.obs || "").trim(), ...(a.foraCron && !a.itemId ? { foraCron: true } : {}), ...(a.itemId && a.ate ? { ate: Number(a.ate) } : {}) };
+        qtd: num(a.qtd, `${rot} — quantidade do dia`), percentual: num(a.percentual, `${rot} — avanço`, { max: 100 }), obs: (a.obs || "").trim() };
     }),
     ocorrencias: (v.ocorrencias || "").trim(), impedimentos: (v.impedimentos || "").trim(), observacoes: (v.observacoes || "").trim(),
     materiais: (v.materiais || []).filter(m => (m.item || "").trim()).map(m => ({ item: m.item.trim(), quantidade: String(m.quantidade || "").trim(), urgente: m.urgente === true || m.urgente === "Sim" })),
@@ -2413,7 +2431,6 @@ const evento = (acao, extra = {}) => ({ acao, porUid: uid(), porNome: meuNome(),
 
 async function salvarRdo(novoStatus) {
   const ed = S.rdoEd, r = ed.v, err = $("rdo-err");
-  acertarEstimadas(r.atividades, S.itens);
   const { out, erros } = normalizarRdo(r);
   if (erros.length) { err.innerHTML = erros.map(esc).join("<br>"); return false; }
   if (novoStatus === "enviado" && !out.atividades.length && !out.ocorrencias && !out.observacoes) { err.textContent = "Inclua ao menos uma atividade, ocorrência ou observação antes de enviar."; return false; }
@@ -2445,18 +2462,13 @@ export function agregarAtividades(atividades) {
 }
 async function aprovarRdo() {
   const ed = S.rdoEd, err = $("rdo-err");
-  if (acertarEstimadas(ed.v.atividades, S.itens)) ed.dirty = true;   // outro dia pode ter sido aprovado antes deste
   if (ed.dirty && !(await salvarRdo())) return;
   const r = S.rdos.find(x => x.id === ed.id) || ed.v;
   const ag = agregarAtividades(r.atividades);
   const faltando = ag.filter(g => !S.itens.some(i => i.id === g.itemId));
   if (faltando.length) { err.textContent = "Há atividades vinculadas a tarefas que foram excluídas. Remova-as antes de aprovar."; return; }
   const acima = ag.filter(g => { const it = S.itens.find(i => i.id === g.itemId); return it.modo === "producao" && it.qtdPrevista > 0 && (it.qtdExecutada || 0) + g.qtd > it.qtdPrevista + 1e-9; });
-  const vazias = ag.filter(g => S.itens.find(i => i.id === g.itemId).modo === "producao" ? !(g.qtd > 0) : g.percentual == null);
-  const soltas = S.modelo.tarefas.length ? (r.atividades || []).filter(a => !a.itemId && !a.foraCron).length : 0, sobem = ag.length - vazias.length;
-  const ok = await perguntar("Aprovar RDO", `Aprovar o relatório de <b>${fmtData(r.data)}</b>? ${sobem ? `O avanço de <b>${sobem === 1 ? "1 tarefa" : `${sobem} tarefas`}</b> do cronograma será atualizado.` : "Ele não muda o avanço da obra."}${
-    vazias.length ? `<br><br>▲ Falta dizer quanto já está pronto: ${esc(vazias.map(g => S.itens.find(i => i.id === g.itemId).codigo).join(", "))}. Não vai mudar no cronograma.` : ""}${
-    soltas ? `<br><br>▲ ${soltas === 1 ? "1 atividade ainda não está ligada" : `${soltas} atividades ainda não estão ligadas`} ao cronograma.` : ""}${acima.length ? `<br><br>▲ ${acima.length} tarefa(s) ficarão acima da quantidade prevista: ${esc(acima.map(g => S.itens.find(i => i.id === g.itemId).codigo).join(", "))}.` : ""}`, { botao: "Aprovar" });
+  const ok = await perguntar("Aprovar RDO", `Aprovar o relatório de <b>${fmtData(r.data)}</b> e lançar a produção em <b>${ag.length}</b> tarefa(s)?${acima.length ? `<br><br>▲ ${acima.length} tarefa(s) ficarão acima da quantidade prevista: ${esc(acima.map(g => S.itens.find(i => i.id === g.itemId).codigo).join(", "))}.` : ""}`, { botao: "Aprovar" });
   if (ok === null) return;
   try {
     await aprovarRdoTx(S.obraId, ed.id);
@@ -3337,7 +3349,7 @@ async function roboWhatsapp() {
 }
 window.GO = {
   fecharModal, roboWhatsapp, novaObra, tirarObra, trazerObra, migrarLegadas, criarDemo, apagarDemo,
-  abrirItem, excluirItem, mover, ajustarProducao, anexarItem, removerAnexoItem, carregarHistItem, baixarArquivo,
+  abrirItem, excluirItem, mover, ajustarProducao, fecharSemana, anexarItem, removerAnexoItem, carregarHistItem, baixarArquivo,
   alternar: id => { S.ui.abertos.has(id) ? S.ui.abertos.delete(id) : S.ui.abertos.add(id); renderLinhas(); },
   expandir: tudo => { S.ui.abertos = tudo ? new Set(S.itens.filter(i => i.tipo !== "tarefa").map(i => i.id)) : new Set(); renderLinhas(); },
   visaoTarefas: v => { S.ui.visao = v; renderTarefas(); },
@@ -3354,7 +3366,7 @@ window.GO = {
   maisLinhas: () => { S.ui.limite += 600; renderLinhas(); },
   importar, modeloPlanilha, relatorioErros, exportarXlsx, exportarPdf, conferir,
   novoRdo, abrirEquip, moverEquip, filtroRdo, salvarRdo, aprovarRdo, reabrirRdo, cancelarRdo, excluirRdo, pdfRdo,
-  rdoIncluir, rdoRemover, rdoVincular, rdoLigar, rdoLigarTodas, rdoPronto, rdoExato, rdoEscolher, rdoDesligar, rdoFotos, rdoRemoverFoto
+  rdoIncluir, rdoRemover, rdoVincular, rdoFotos, rdoRemoverFoto
 };
 
 // ---------------------------------------------------------------------
@@ -3524,11 +3536,15 @@ details.go-box summary{cursor:pointer}
 .go-ativ-c{display:flex;gap:10px;margin-top:6px;flex-wrap:wrap}.go-ativ-c .fgf{min-width:180px}
 .go-ativ-i{font-size:11.5px;color:#5D6480;margin-top:5px}
 .go-picker{position:relative;margin:8px 0}
-.go-liga{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;font-size:12.5px;color:#5D6480}.go-liga span{flex:1 1 220px;line-height:1.4}.go-liga.ok span{color:#14654A}
-@media(max-width:600px){.go-liga span{flex-basis:100%}}
-.go-liga.sug{background:#EDF6FF;border-radius:8px;padding:7px 9px;color:#21214F}
-.go-liga-todas{display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:#EDF6FF;border-radius:10px;padding:9px 12px;margin-bottom:10px;font-size:13px;color:#21214F}.go-liga-todas span{flex:1 1 240px;line-height:1.4}
-.btn-sm.go-sim{background:#2C74DD;border-color:#2C74DD;color:#fff}.go-pronto{margin-top:8px}.go-pronto-b{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}.go-pronto.falta .fl{color:#8A5A00}
+#go-modal:has(.fs-s) .mf{position:sticky;bottom:0;z-index:25;align-items:center}
+.fs-s{display:flex;align-items:center;justify-content:center;gap:14px;font-family:Sora,sans-serif;color:#21214F;font-size:15px}.fs-e{text-align:center;color:#5D6480;font-size:13px;margin:8px 0 4px}
+.fs-g{font-family:Sora,sans-serif;font-size:13.5px;color:#21214F;margin:18px 0 8px}.fs-t{border:1px solid #E2E9F3;border-radius:12px;padding:11px 13px;margin-bottom:8px}.fs-t.on{border-color:#2C74DD;background:#F7FBFF}
+.fs-n{font-size:13.5px;color:#21214F;line-height:1.4}.fs-t ul,.fs-x{list-style:none;margin:6px 0 0;padding:0 0 0 10px;border-left:2px solid #D4EEFF;font-size:12.5px;color:#5D6480;line-height:1.55}.fs-t small{font-size:12px;color:#5D6480}.fs-t small.r{color:#B3261E}
+.fs-c{display:flex;align-items:center;gap:12px;margin:8px 0 2px}.fs-c label{display:flex;align-items:center;gap:4px;font-size:13px;color:#5D6480}.fs-c [type=number]{width:64px;text-align:right}
+@media(max-width:600px){.fs-c{flex-wrap:wrap}.fs-c [type=range]{flex-basis:100%!important}.fs-c label{flex:1}}
+.fs-c [type=range]{flex:1;min-width:0;height:28px;padding:0;border:0;background:none;-webkit-appearance:none;appearance:none;cursor:pointer}
+.fs-c [type=range]::-webkit-slider-runnable-track{height:10px;border-radius:9px;background:linear-gradient(90deg,#21214F var(--a),#2C74DD var(--a) var(--v),#E2E9F3 var(--v))}.fs-c [type=range]::-moz-range-track{height:10px;border-radius:9px;background:linear-gradient(90deg,#21214F var(--a),#2C74DD var(--a) var(--v),#E2E9F3 var(--v))}
+.fs-c [type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-7px;border-radius:50%;background:#fff;border:2px solid #2C74DD;box-shadow:0 1px 4px rgba(33,33,79,.25)}.fs-c [type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:#fff;border:2px solid #2C74DD}
 .go-sug{display:none;position:absolute;left:0;right:0;top:100%;background:#fff;border:1px solid #DCE3EC;border-radius:8px;box-shadow:0 8px 22px rgba(0,0,0,.12);z-index:20;max-height:300px;overflow:auto}
 .go-sug-i{padding:7px 10px;font-size:12.5px;cursor:pointer;border-bottom:1px solid #F3F5F8}.go-sug-i:hover{background:#EDF6FF}
 .go-fotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
