@@ -851,6 +851,17 @@
   window.escolherAno=v=>{_funilAno=String(v);try{localStorage.setItem('vs-funil-ano',_funilAno);}catch(e){}renderKanban();};
   const opcoesAno=sel=>anosFunil().map(a=>`<option value="${a}" ${String(a)===String(sel)?'selected':''}>${a}</option>`).join('');
   const valorAtual=p=>{const r=p.revisoes||[];return Number(r.length?r[r.length-1].valor:p.valor)||0;};
+  /** Contrato digitado à mão em Aprovados. Valor igual ao da proposta (ou a uma revisão dela) era só cópia automática: esse acompanha a proposta. */
+  function contratoFixo(p){
+    const c=Number(p.srvValorContrato)||0;
+    if(!c||p.srvContratoManual) return c;
+    return [p.valor,...(p.revisoes||[]).map(r=>r.valor)].some(v=>Math.abs((Number(v)||0)-c)<.01)?0:c;
+  }
+  // Valor único usado em todas as telas: o contrato, se a proposta ganha tiver um diferente; senão, a última revisão.
+  const valorDe=p=>(Number(p.etapa)===6&&contratoFixo(p))||valorAtual(p);
+  const valorNota=m=>Number(m.nfValor)||Number(m.valor)||0;
+  const visivel=p=>!p.arquivada||Number(p.etapa)===6; // ganhas antigas arquivadas continuam contando
+  const percentual=(parte,total)=>!total?0:parte>=total?100:Math.min(99,Math.round(parte/total*100));
   const reais=v=>'R$ '+Number(v).toLocaleString('pt-BR',{minimumFractionDigits:Number.isInteger(Number(v))?0:2,maximumFractionDigits:2});
   /** Data real do envio: a informada na proposta ou, se ela ainda não chegou, o dia em que foi movida para Enviados. */
   function dataEnvio(p){
@@ -891,7 +902,7 @@
     const busca=semAcento(document.getElementById('funil-filtro-nome')?.value);
     const ano=anoEscolhido();
     document.getElementById('funil-ano').innerHTML=opcoesAno(ano)+`<option value="todos" ${ano==='todos'?'selected':''}>Todos os anos</option>`;
-    const lista=propostas.filter(p=>!p.arquivada&&(ano==='todos'||String(anoDe(p))===ano)&&(!busca||semAcento([numeroDe(p),tituloDe(p),p.cliente].join(' ')).includes(busca)));
+    const lista=propostas.filter(p=>visivel(p)&&(ano==='todos'||String(anoDe(p))===ano)&&(!busca||semAcento([numeroDe(p),tituloDe(p),p.cliente].join(' ')).includes(busca)));
     ['etapa','cliente'].forEach(v=>{
       const on=v===_funilVer,b=document.getElementById('fn-btn-'+v);
       b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);
@@ -900,19 +911,20 @@
     if(_funilVer==='cliente') renderPorCliente(lista); else renderPorEtapa(lista);
     renderDashboard();
     renderServicos();
+    renderNotasFiscais();
   };
 
   function renderPorEtapa(lista){
     const board=document.getElementById('kanban-board');board.innerHTML='';
     ORDEM_FUNIL.forEach(si=>{
-      const cards=lista.filter(p=>colunaDe(p)===si),soma=cards.reduce((a,p)=>a+valorAtual(p),0);
+      const cards=lista.filter(p=>colunaDe(p)===si),soma=cards.reduce((a,p)=>a+valorDe(p),0);
       const col=document.createElement('div');col.className='stage';col.dataset.stage=si;
       col.addEventListener('dragover',e=>{e.preventDefault();col.classList.add('drag-over');});
       col.addEventListener('dragleave',()=>col.classList.remove('drag-over'));
       col.addEventListener('drop',e=>{e.preventDefault();col.classList.remove('drag-over');const id=dragId||e.dataTransfer.getData('text/plain');dragId=null;if(id)soltarEm(id,si);});
       col.innerHTML=`<div class="sth"><div class="stl"><span class="dot" style="background:${DOTS[si]}"></span><span class="stn">${STAGE_SHORT[si]}</span></div><span class="stc">${cards.length}</span></div>
         <div class="fn-soma">${soma?reais(soma):''}</div>`+cards.map(p=>{
-        const id=escH(p.id),v=valorAtual(p),revs=p.revisoes||[],no=numeroDe(p);
+        const id=escH(p.id),v=valorDe(p),revs=p.revisoes||[],no=numeroDe(p);
         return `<div class="card" style="border-left-color:${DOTS[si]}" draggable="true" tabindex="0" data-id="${id}" ondragstart="startDrag(event,'${id}')" ondragend="endDrag(event)" onclick="openEditModal('${id}')" onkeydown="if(event.key==='Enter'&&event.target===this)openEditModal('${id}')">
           ${no||revs.length?`<div class="fn-no">${escH(no)}${revs.length?`${no?' · ':''}${escH(revs[revs.length-1].rev)}`:''}</div>`:''}
           <div class="card-title">${escH(tituloDe(p))}</div>
@@ -931,7 +943,7 @@
     document.getElementById('fn-cliente').innerHTML=[...grupos.values()].sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR')).map(g=>{
       const ps=g.ps.sort((a,b)=>ORDEM_FUNIL.indexOf(colunaDe(a))-ORDEM_FUNIL.indexOf(colunaDe(b)));
       return `<div class="fn-cl"><div class="fn-cl-h"><b>${escH(g.nome)}</b><span>${ps.length} ${ps.length===1?'proposta':'propostas'}</span></div>${ps.map(p=>{
-        const e=colunaDe(p),v=valorAtual(p),id=escH(p.id);
+        const e=colunaDe(p),v=valorDe(p),id=escH(p.id);
         return `<div class="fn-li" tabindex="0" onclick="openEditModal('${id}')" onkeydown="if(event.key==='Enter'&&event.target===this)openEditModal('${id}')"><span class="fn-no">${escH(numeroDe(p))}</span><span class="ti">${escH(tituloDe(p))}</span><span class="et"><i style="background:${DOTS[e]}"></i>${STAGE_SHORT[e]}</span><span>${situacaoHtml(p)||(e===2?'Ainda não enviada':'')}</span><span class="va">${v?reais(v):'Valor a definir'}</span></div>`;
       }).join('')}</div>`;
     }).join('')||'<div class="empty">Nenhuma proposta neste ano ou nesta busca.</div>';
@@ -1093,9 +1105,9 @@
     const periodo=filtro==='todos'?'em 12 meses':'em '+filtro,noPeriodo=m=>filtro!=='todos'||(m&&m>=inicio12);
     const chaveMes=n=>{const d=new Date(ano,mes-1-n,1);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;};
     const este=chaveMes(0),anterior=chaveMes(1),inicio12=chaveMes(11);
-    const ps=propostas.filter(p=>!p.arquivada&&(filtro==='todos'||String(anoDe(p))===filtro)).map(p=>{
+    const ps=propostas.filter(p=>visivel(p)&&(filtro==='todos'||String(anoDe(p))===filtro)).map(p=>{
       const e=colunaDe(p);
-      return {p,e,valor:valorAtual(p),envio:e===2?'':dataEnvio(p).slice(0,7),
+      return {p,e,valor:valorDe(p),envio:e===2?'':dataEnvio(p).slice(0,7),
         ganho:e===6?mesResposta(p,'mesGanho','dataGanho',6):'',perda:e===7?mesResposta(p,'mesPerdido','dataPerdido',7):''};
     });
     const abertas=ps.filter(x=>x.e<6),orc=ps.filter(x=>x.e===2),noMes=(c,m)=>ps.filter(x=>x[c]===m);
@@ -1166,10 +1178,10 @@
   /** Tudo o que o cartão do serviço precisa, já calculado. O dia do início conta como dia 1. */
   function dadosServico(p){
     const sit=SITUACOES_SRV.some(x=>x[0]===p.srvStatus)?p.srvStatus:'nao_iniciado';
-    const contrato=Number(p.srvValorContrato)||valorAtual(p),medido=(p.srvMedicoes||[]).reduce((a,m)=>a+Number(m.valor||0),0);
+    const contrato=valorDe(p),medido=(p.srvMedicoes||[]).reduce((a,m)=>a+Number(m.valor||0),0);
     const prazo=Number(p.srvPrazoDias)||0,ini=p.srvDataInicio||'',fim=p.srvDataFim||'';
     const dia=ini?diasDesde(ini)+1:null,faltam=sit==='iniciado'&&prazo&&dia>0?prazo-dia:null;
-    return {p,sit,contrato,medido,saldo:Math.max(0,contrato-medido),pct:contrato?Math.min(100,Math.round(medido/contrato*100)):0,
+    return {p,sit,contrato,medido,saldo:Math.max(0,contrato-medido),pct:percentual(medido,contrato),
       prazo,ini,fim,dia,faltam,vencido:faltam!==null&&faltam<0,duracao:ini&&fim&&fim>=ini?diasDesde(ini)-diasDesde(fim)+1:null};
   }
   const nDias=n=>plural(n,'dia','dias');
@@ -1188,6 +1200,22 @@
   }
   const abreServico=id=>`tabindex="0" onclick="abrirEditServico('${id}')" onkeydown="if(event.key==='Enter'&&event.target===this)abrirEditServico('${id}')"`;
 
+  /** O que não fecha nos valores do serviço. */
+  function valoresAConferir(x){
+    const p=x.p,r=[],fixo=contratoFixo(p),prop=valorAtual(p);
+    if(!x.contrato) r.push('sem valor');
+    else if(x.medido-x.contrato>=.01) r.push(`medido passou do contrato em ${reais(x.medido-x.contrato)}`);
+    if(fixo&&prop&&Math.abs(fixo-prop)>=.01) r.push(`contrato de ${reais(fixo)}, proposta de ${reais(prop)}`);
+    (p.srvMedicoes||[]).forEach(m=>{if(Number(m.nfValor)&&Math.abs(Number(m.nfValor)-Number(m.valor||0))>=.01) r.push(`${escH(m.desc||'medição')}: nota de ${reais(m.nfValor)}, medição de ${reais(m.valor||0)}`);});
+    return r;
+  }
+  let _confAberta=false;
+  window.alternarConferencia=()=>{_confAberta=!_confAberta;renderServicos();};
+  function renderConferencia(lista){
+    const xs=lista.map(x=>[x,valoresAConferir(x)]).filter(([,r])=>r.length),el=document.getElementById('srv-conferir');
+    el.innerHTML=!xs.length?'':`<div class="cf"><button class="cf-h" aria-expanded="${_confAberta}" onclick="alternarConferencia()"><b>${plural(xs.length,'serviço','serviços')} com valor para conferir</b><span>${_confAberta?'Esconder':'Ver'}</span></button>${_confAberta?xs.map(([x,r])=>`<div class="cf-i" ${abreServico(escH(x.p.id))}><span class="fn-no">${escH(numeroDe(x.p))}</span><span><b>${escH(tituloDe(x.p))}</b> · ${escH(x.p.cliente)}</span><span>${r.join('; ')}</span></div>`).join(''):''}</div>`;
+  }
+
   // ---- APROVADOS POR CLIENTE ----
   const _clAbertos=new Set();
   window.abrirCliente=k=>{if(!_clAbertos.delete(k))_clAbertos.add(k);renderServicos();document.querySelector(`.ap-h[data-k="${CSS.escape(k)}"]`)?.focus();};
@@ -1195,7 +1223,7 @@
   function totaisServicos(xs){
     const t={n:xs.length,contrato:0,medido:0,saldo:0,vencidos:0,iniciado:0,nao_iniciado:0,concluido:0};
     xs.forEach(x=>{t.contrato+=x.contrato;t.medido+=x.medido;t.saldo+=x.saldo;t[x.sit]++;if(x.vencido)t.vencidos++;});
-    t.pct=t.contrato?Math.min(100,Math.round(t.medido/t.contrato*100)):0;
+    t.pct=percentual(t.medido,t.contrato);
     return t;
   }
   function renderAprovadosPorCliente(lista,buscando){
@@ -1230,6 +1258,7 @@
       b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);
       document.getElementById('srv-'+v).style.display=on?'block':'none';
     });
+    renderConferencia(lista);
     if(_srvVer==='cliente'){renderAprovadosPorCliente(lista,!!busca);return;}
     const and=lista.filter(x=>x.sit==='iniciado'),venc=and.filter(x=>x.vencido).length,soma=k=>and.reduce((a,x)=>a+x[k],0);
     document.getElementById('srv-resumo').innerHTML=`<div><b>${and.length}</b>em andamento</div><div class="${venc?'al':''}"><b>${venc}</b>com prazo vencido</div><div><b>${reais(soma('medido'))}</b>medido, de ${reais(soma('contrato'))} em andamento</div><div><b>${reais(soma('saldo'))}</b>falta medir</div>`;
@@ -1295,9 +1324,10 @@
     document.getElementById('srv-prazo-dias').value = p.srvPrazoDias || '';
     document.getElementById('srv-data-fim').value = p.srvDataFim || '';
     mostrarDataFim();
-    const srvValRef = Number(p.srvValorContrato) || valorAtual(p);
+    const srvValRef = valorDe(p);
     document.getElementById('srv-valor-contrato').value = srvValRef ? srvValRef.toLocaleString('pt-BR', {minimumFractionDigits:2}) : '';
     document.getElementById('srv-obs').value = p.srvObs || '';
+    document.getElementById('srv-contrato-dica').textContent = `Valor da proposta: ${reais(valorAtual(p))}. Se for igual, ele acompanha as revisões sozinho.`;
     renderMedicoesModal();
     document.getElementById('modal-servico').classList.add('open');
     applyValorMask(document.getElementById('srv-valor-contrato'));
@@ -1319,19 +1349,19 @@
             <span class="srv-med-row-desc">${escH(m.desc || 'Medição #' + (i+1))}</span>
             <span class="srv-med-row-data">${m.data ? escH(formatDateBR(m.data)) : ''}</span>
           </div>
-          <span class="srv-med-row-val">R$ ${Number(m.valor).toLocaleString('pt-BR')}</span>
+          <span class="srv-med-row-val">${reais(m.valor)}</span>
           <button type="button" class="contato-del-btn" onclick="removerMedicao(${i})">✕</button>
         </div>`).join('');
     }
     // Update totals
     const p = propostas.find(x => x.id === _srvEditId);
-    const contrato = valorToFloat(document.getElementById('srv-valor-contrato')?.value) || Number(p?.srvValorContrato) || 0;
+    const contrato = valorToFloat(document.getElementById('srv-valor-contrato')?.value) || (p ? valorDe(p) : 0);
     const totalMed = _srvMedicoes.reduce((a, m) => a + Number(m.valor || 0), 0);
     const saldo = contrato - totalMed;
     const elM = document.getElementById('srv-total-medido-modal');
     const elS = document.getElementById('srv-saldo-modal');
-    if (elM) elM.textContent = 'R$ ' + totalMed.toLocaleString('pt-BR');
-    if (elS) elS.textContent = 'R$ ' + Math.max(0, saldo).toLocaleString('pt-BR');
+    if (elM) elM.textContent = reais(totalMed);
+    if (elS) elS.textContent = reais(Math.max(0, saldo));
   }
 
   window.removerMedicao = (idx) => {
@@ -1373,12 +1403,15 @@
     if (!id) return;
     const situacao = document.getElementById('srv-status').value, fim = document.getElementById('srv-data-fim').value;
     const antes = propostas.find(x => x.id === id);
+    const contrato = valorToFloat(document.getElementById('srv-valor-contrato').value);
+    const manual = !!contrato && !!antes && Math.abs(contrato - valorAtual(antes)) >= .01;
     const dados = {
       srvStatus: situacao,
       srvDataFim: situacao !== 'concluido' ? '' : fim || (antes?.srvStatus === 'concluido' ? '' : hojeLocal()),
       srvDataInicio: document.getElementById('srv-data-inicio').value,
       srvPrazoDias: parseInt(document.getElementById('srv-prazo-dias').value) || 0,
-      srvValorContrato: valorToFloat(document.getElementById('srv-valor-contrato').value),
+      srvValorContrato: manual ? contrato : 0,
+      srvContratoManual: manual,
       srvObs: document.getElementById('srv-obs').value.trim(),
       srvMedicoes: _srvMedicoes
     };
@@ -1394,7 +1427,7 @@
     if(!el)return;
     const revs=window._revisoesProposta||[];
     if(!revs.length){el.innerHTML='';return;}
-    el.innerHTML=`<div class="revisoes-list">${revs.map((r,i)=>`<div class="revisao-chip"><span class="rev-chip">${r.rev}</span><span class="rev-valor">R$ ${Number(r.valor).toLocaleString('pt-BR')}</span>${r.motivo?`<span class="rev-motivo">${r.motivo}</span>`:''}<button type="button" class="rev-del" onclick="removerRevisao(${i})">✕</button></div>`).join('')}</div>`;
+    el.innerHTML=`<div class="revisoes-list">${revs.map((r,i)=>`<div class="revisao-chip"><span class="rev-chip">${r.rev}</span><span class="rev-valor">${reais(r.valor)}</span>${r.motivo?`<span class="rev-motivo">${r.motivo}</span>`:''}<button type="button" class="rev-del" onclick="removerRevisao(${i})">✕</button></div>`).join('')}</div>`;
   };
 
   window.abrirModalRevisao=()=>{
@@ -1434,7 +1467,7 @@
   // ---- EXPORT ----
   window.exportCSV=()=>{
     const header=['Ano','Número','Título','Cliente','Valor (R$)','Produtos','Etapa','Data Envio','Observações'];
-    const rows=propostas.map(p=>[anoDe(p),numeroDe(p),p.titulo,p.cliente,p.valor,(Array.isArray(p.produtos)?p.produtos:p.produto?[p.produto]:[]).join('|'),STAGES[p.etapa]||'',p.data,p.obs].map(v=>`"${(v||'').toString().replace(/"/g,'""')}"`).join(','));
+    const rows=propostas.map(p=>[anoDe(p),numeroDe(p),p.titulo,p.cliente,valorDe(p),(Array.isArray(p.produtos)?p.produtos:p.produto?[p.produto]:[]).join('|'),STAGES[p.etapa]||'',p.data,p.obs].map(v=>`"${(v||'').toString().replace(/"/g,'""')}"`).join(','));
     const csv=[header.join(','),...rows].join('\n');
     const a=document.createElement('a');a.href='data:text/csv;charset=utf-8,\uFEFF'+encodeURIComponent(csv);a.download='propostas_vieira_silva.csv';a.click();showToast('CSV exportado!');
   };
@@ -1491,15 +1524,15 @@
     const total = meds.length;
     const pendentes = meds.filter(m => !m.nfStatus || m.nfStatus === 'pendente').length;
     const emitidas = meds.filter(m => m.nfStatus && m.nfStatus !== 'pendente').length;
-    const totalPago = meds.filter(m => m.nfStatus === 'paga').reduce((a,m)=>a+Number(m.nfValor||m.valor||0),0);
-    const aReceber = meds.filter(m => m.nfStatus !== 'paga').reduce((a,m)=>a+Number(m.valor||0),0);
+    const totalPago = meds.filter(m => m.nfStatus === 'paga').reduce((a,m)=>a+valorNota(m),0);
+    const aReceber = meds.filter(m => m.nfStatus !== 'paga').reduce((a,m)=>a+valorNota(m),0);
 
     const el = (id,v) => { const e=document.getElementById(id); if(e) e.textContent=v; };
     el('nf-m-total', total);
     el('nf-m-pendente', pendentes);
     el('nf-m-emitida', emitidas);
-    el('nf-m-pago', 'R$ '+totalPago.toLocaleString('pt-BR'));
-    el('nf-m-areceber', 'R$ '+aReceber.toLocaleString('pt-BR'));
+    el('nf-m-pago', reais(totalPago));
+    el('nf-m-areceber', reais(aReceber));
 
     const lista = document.getElementById('nf-lista');
     if (!lista) return;
@@ -1536,9 +1569,9 @@
               <div class="nf-row-sub">
                 <span>📋 ${m.proposta.titulo||'—'}</span>
                 <span>📅 ${m.data||'—'}</span>
-                <span>💰 R$ ${valor.toLocaleString('pt-BR')}</span>
+                <span>💰 ${reais(valor)}</span>
               </div>
-              ${m.nfNumero ? `<div class="nf-row-numero">📄 ${m.nfNumero}${m.nfDataEmissao?' — '+formatDateBR(m.nfDataEmissao):''}${nfValor?` — R$ ${nfValor.toLocaleString('pt-BR')}`:''}</div>` : ''}
+              ${m.nfNumero ? `<div class="nf-row-numero">📄 ${m.nfNumero}${m.nfDataEmissao?' — '+formatDateBR(m.nfDataEmissao):''}${nfValor?` — ${reais(nfValor)}`:''}</div>` : ''}
               ${m.nfLink ? `<a href="${m.nfLink}" target="_blank" class="nf-link-btn">🔗 Ver NF</a>` : ''}
             </div>
             <div class="nf-row-right">
@@ -1558,7 +1591,7 @@
     document.getElementById('nf-proposta-id').value = propostaId;
     document.getElementById('nf-medicao-id').value = medicaoId;
     document.getElementById('nf-med-desc-ref').textContent = m.desc || 'Medição';
-    document.getElementById('nf-med-info-ref').textContent = `${p.titulo} — ${p.cliente} — R$ ${Number(m.valor||0).toLocaleString('pt-BR')}`;
+    document.getElementById('nf-med-info-ref').textContent = `${p.titulo} — ${p.cliente} — ${reais(m.valor||0)}`;
     document.getElementById('nf-status').value = m.nfStatus || 'pendente';
     document.getElementById('nf-numero').value = m.nfNumero || '';
     document.getElementById('nf-data-emissao').value = m.nfDataEmissao || '';
@@ -2010,6 +2043,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .sv-p{height:6px;border-radius:4px;background:#e6edf6;overflow:hidden;margin-top:3px}.sv-p i{display:block;height:100%;background:var(--vs-blue-light)}
 .sv-a{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}.sv-a .fn-tag{margin:0}.fn-li .sv-a{margin:0}
 .fn-li.sv-li{grid-template-columns:60px minmax(0,1.3fr) 115px minmax(0,1.2fr) 120px minmax(0,1.6fr)}.sv-li .va small{display:block;font-size:11px;font-weight:400;color:#51617a}
+.cf{background:#fff8e8;border:1px solid #f0dcae;border-radius:10px;margin-bottom:10px;overflow:hidden;font-size:12px;color:#5c4710}
+.cf-h{display:flex;justify-content:space-between;width:100%;padding:8px 16px;font:inherit;color:inherit;background:none;border:none;cursor:pointer;text-align:left}.cf-h span{font-weight:700}
+.cf-i{display:grid;grid-template-columns:60px minmax(0,1fr) minmax(0,1.2fr);gap:12px;padding:7px 16px;border-top:1px solid #f0dcae;background:#fff;cursor:pointer;color:#41526b}.cf-i b{color:#1a1a1a}.cf-i:hover{background:#fffcf5}
+.cf-h:focus-visible,.cf-i:focus-visible{outline:2px solid var(--vs-blue-light);outline-offset:-2px}
 .ap,.ap-s{background:#fff;border-radius:10px;box-shadow:0 1px 3px rgba(20,40,80,.06);margin-bottom:10px}.ap{overflow:hidden}
 .ap-s{padding:10px 16px}.ap-st,.ap-q{display:flex;flex-wrap:wrap;gap:3px 14px;font-size:12px;color:#51617a}.ap-st b{color:var(--vs-blue-dark)}
 .ap-st i,.ap-q i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
@@ -2023,7 +2060,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .ap-b{display:flex;align-items:center;gap:8px}.ap-t{display:block;height:14px;border-radius:4px;overflow:hidden;flex-shrink:1}.ap-t i{display:block;height:100%}.ap-b em{font-style:normal;font-size:11px;color:#51617a;white-space:nowrap}
 .ap-v{text-align:right;font-size:14px;font-weight:700;color:var(--vs-blue-dark)}.ap-v.l{font-weight:500;color:#41526b}.ap-x{text-align:right;color:#51617a}
 .ap-l{background:#f7faff;border-top:1px solid #e6ecf5}
-@media(max-width:760px){.ap-c>span:not(.ap-lg){display:none}.ap-c{grid-template-columns:1fr auto}.ap-h{grid-template-columns:1fr auto;gap:6px 12px}.ap-n{grid-column:1/-1}.ap-b{grid-column:1/-1}.ap-v{text-align:left}.ap-v.l{text-align:right}.ap-v.l::before{content:'Falta '}.ap-x{display:none}.sv-r{grid-template-columns:1fr 1fr}.sv-r div:nth-child(3){border-left:none}.sv-b{grid-template-columns:minmax(0,1fr)}.fn-li.sv-li{grid-template-columns:1fr auto}.sv-li .sv-a{grid-column:1/-1}}
+@media(max-width:760px){.cf-i{grid-template-columns:1fr;gap:2px}.ap-c>span:not(.ap-lg){display:none}.ap-c{grid-template-columns:1fr auto}.ap-h{grid-template-columns:1fr auto;gap:6px 12px}.ap-n{grid-column:1/-1}.ap-b{grid-column:1/-1}.ap-v{text-align:left}.ap-v.l{text-align:right}.ap-v.l::before{content:'Falta '}.ap-x{display:none}.sv-r{grid-template-columns:1fr 1fr}.sv-r div:nth-child(3){border-left:none}.sv-b{grid-template-columns:minmax(0,1fr)}.fn-li.sv-li{grid-template-columns:1fr auto}.sv-li .sv-a{grid-column:1/-1}}
 .srv-med-row{display:flex;align-items:center;gap:8px;background:#fafaf8;border:1px solid #e8e7e0;border-radius:7px;padding:8px 10px;margin-bottom:6px}
 .srv-med-row-info{flex:1;min-width:0}
 .srv-med-row-desc{display:block;font-size:12px;font-weight:600;color:#1a1a1a}
@@ -2225,6 +2262,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
       <input id="srv-busca" type="search" placeholder="Buscar serviço ou cliente" aria-label="Buscar serviço ou cliente" oninput="renderServicos()">
     </div>
     <div id="srv-resumo" class="sv-r"></div>
+    <div id="srv-conferir"></div>
     <div id="srv-situacao"><div id="servicos-board" class="sv-b"></div></div>
     <div id="srv-cliente" style="display:none"></div>
   </div>
@@ -2545,7 +2583,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
       <div class="fn-par"><div><label class="fl">Data de início do serviço</label><input id="srv-data-inicio" type="date"></div>
       <div><label class="fl">Prazo contratado (dias)</label><input id="srv-prazo-dias" type="number" placeholder="Ex: 90" min="1"></div></div>
       <div id="srv-fim-wrap"><label class="fl" for="srv-data-fim">Data de conclusão</label><input id="srv-data-fim" type="date"></div>
-      <div><label class="fl">Valor total contratado (R$)</label><input id="srv-valor-contrato" type="text" placeholder="0,00" inputmode="numeric"></div>
+      <div><label class="fl">Valor total contratado (R$)</label><input id="srv-valor-contrato" type="text" placeholder="0,00" inputmode="numeric"><div class="fn-dica" id="srv-contrato-dica" style="margin-top:4px"></div></div>
       <div class="fgf"><label class="fl">Observações</label><textarea id="srv-obs" placeholder="Anotações sobre o serviço..."></textarea></div>
       <!-- MEDIÇÕES -->
       <div style="border-top:2px solid var(--vs-blue-pale);padding-top:14px;margin-top:4px">
