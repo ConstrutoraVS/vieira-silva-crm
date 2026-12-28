@@ -866,8 +866,8 @@
   function situacaoHtml(p){
     const e=Number(p.etapa),id=escH(p.id);
     if(e===6){
-      if(p.obraId) return `<a class="fn-link" href="#acompanhamento/${encodeURIComponent(p.obraId)}/painel" onclick="event.stopPropagation()">Ver a obra →</a>`;
-      return podeCadastrarObra()?`<button class="fn-link" onclick="event.stopPropagation();cadastrarObraDaProposta('${id}')">Cadastrar a obra →</button>`:'';
+      if(p.obraId) return `<a class="fn-tag ok" title="Abrir a obra" href="#acompanhamento/${encodeURIComponent(p.obraId)}/painel" onclick="event.stopPropagation()">✓ Obra cadastrada</a>`;
+      return podeCadastrarObra()?`<button class="fn-tag" title="Ir para o cadastro da obra" onclick="event.stopPropagation();cadastrarObraDaProposta('${id}')">+ Cadastrar obra</button>`:'';
     }
     if(e===7) return p.motivoPerda?`<div class="fn-motivo">Motivo: ${escH(p.motivoPerda.toLowerCase())}${p.motivoPerdaObs?` (${escH(p.motivoPerdaObs)})`:''}</div>`
       :`<button class="fn-link" onclick="event.stopPropagation();abrirPerdeu('${id}')">Informar o motivo</button>`;
@@ -1885,6 +1885,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .fn-link{display:inline-block;background:none;border:none;padding:0;font-family:inherit;font-size:12px;font-weight:700;color:var(--vs-blue-light);cursor:pointer;text-align:left}
 .card .fn-link,.card .fn-motivo{margin-top:3px;font-size:11px}
 .fn-link:hover{text-decoration:underline}
+.fn-tag{display:inline-block;font-family:inherit;font-size:11px;font-weight:700;line-height:1.3;padding:3px 9px;border:1px solid #bcd0ee;border-radius:99px;background:#e8f0fc;color:var(--vs-blue-dark);cursor:pointer;text-decoration:none;white-space:nowrap}
+.fn-tag.ok{background:#e6f4ea;border-color:#b5dcc1;color:#1c6b34}
+.fn-tag:hover{filter:brightness(.95)}
+.card .fn-tag{margin-top:5px}
 .fn-motivo{font-size:12px;color:#A32D2D}
 .fn-cl{background:#fff;border-radius:10px;margin-bottom:8px;box-shadow:0 1px 4px rgba(0,0,0,.07);overflow:hidden}
 .fn-cl-h{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 14px;font-size:12px;color:#51617a;border-bottom:1px solid #e6ecf5}
@@ -1907,7 +1911,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .fn-motivos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .fn-motivos button{font-family:inherit;font-size:14px;font-weight:600;padding:13px 6px;border:1px solid #d5deea;border-radius:9px;background:#fff;color:#1a1a1a;cursor:pointer}
 .fn-motivos button:hover{border-color:var(--vs-blue);background:#f3f7fd}
-.fn-seg button:focus-visible,.fn-resp button:focus-visible,.fn-link:focus-visible,.fn-motivos button:focus-visible,.stage .card:focus-visible,.fn-li:focus-visible{outline:2px solid var(--vs-blue-light);outline-offset:2px}
+.fn-seg button:focus-visible,.fn-resp button:focus-visible,.fn-link:focus-visible,.fn-tag:focus-visible,.fn-motivos button:focus-visible,.stage .card:focus-visible,.fn-li:focus-visible{outline:2px solid var(--vs-blue-light);outline-offset:2px}
 @media(max-width:760px){.fn-acoes{margin-left:0}.fn-top input{flex:1 1 100%}.fn-li{grid-template-columns:1fr auto;gap:4px 12px}.fn-li .ti{grid-column:1/-1;grid-row:2}.fn-li .va{grid-column:2;grid-row:1}.fn-mais{flex-wrap:wrap}}
 .sth{font-size:10px;font-weight:600;color:#555;text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:4px}
 .stl{display:flex;align-items:center;gap:5px}
