@@ -378,7 +378,8 @@ function cardObra(o) {
     <dl class="obra-meta">
       <dt>Responsável</dt><dd>${esc(o.responsavelNome || nomeUsuario(o.responsavelUid) || "—")}</dd>
       <dt>Previsto</dt><dd>${o.inicioPrev || o.fimPrev ? `${fmtData(o.inicioPrev)} a ${fmtData(o.fimPrev)}` : "—"}</dd>
-      <dt>Seu papel</dt><dd>${esc(PAPEIS[p] || "—")}</dd>
+      ${o.origemOrcamento && o.origemOrcamento.proposta ? `<dt>Orçamento</dt><dd>${esc(o.origemOrcamento.proposta)}</dd>` : ""}
+      ${C.perfil() === "admin" ? "" : `<dt>Seu papel</dt><dd>${esc(PAPEIS[p] || "—")}</dd>`}
       ${o.legado ? `<dt>Situação</dt><dd><span class="obra-sub">Somente mapa — aguardando cadastro</span></dd>` : ""}
     </dl>
     <div class="obra-go">Abrir obra →</div>
@@ -570,22 +571,23 @@ function formObraHtml(o = {}) {
   const pastaPadrao = o.pasta || (o.nome ? "CRM PROJETOS/" + o.nome : "CRM PROJETOS/");
   return `<div class="go-grid2">
     <div class="fgf go-span2"><label class="fl">Nome da obra *</label><input id="ob-nome" value="${esc(o.nome || "")}" maxlength="120"></div>
-    <div class="fgf go-span2"><label class="fl">Descrição</label><textarea id="ob-desc">${esc(o.descricao || o.escopo || "")}</textarea></div>
     <div class="fgf go-span2"><label class="fl">Endereço</label><input id="ob-end" value="${esc(o.endereco || "")}"></div>
     <div class="fgf"><label class="fl">Responsável</label><select id="ob-resp">${optsUsuarios(o.responsavelUid)}</select></div>
     <div class="fgf"><label class="fl">Situação</label><select id="ob-sit">${Object.entries(SITUACOES_OBRA).map(([k, v]) => `<option value="${k}" ${k === (o.situacao || "nao_iniciada") ? "selected" : ""}>${v}</option>`).join("")}</select></div>
     <div class="fgf"><label class="fl">Início previsto</label><input type="date" id="ob-ini" value="${esc(o.inicioPrev || "")}"></div>
     <div class="fgf"><label class="fl">Término previsto</label><input type="date" id="ob-fim" value="${esc(o.fimPrev || "")}"></div>
-    <div class="go-span2 go-subsec">Projetos e mapa de andamento</div>
+  </div>
+  <details class="go-mais"><summary>Descrição, escopo e projetos <span>opcional</span></summary><div class="go-grid2">
+    <div class="fgf go-span2"><label class="fl">Descrição</label><textarea id="ob-desc">${esc(o.descricao || o.escopo || "")}</textarea></div>
     <div class="fgf go-span2"><label class="fl">Pasta dos projetos no OneDrive</label><input id="ob-pasta" value="${esc(pastaPadrao)}" data-auto="${o.pasta ? "0" : "1"}">
       <div class="go-dica">Coloque os PDFs das pranchas (técnica, reforma, forro, hidráulica, revestimentos, detalhes e revisões) em OneDrive › CRM - Vieira e Silva › CRM PROJETOS › nome da obra.</div></div>
-    <div class="fgf"><label class="fl">Projeto de arquitetura (escritório)</label><input id="ob-proj" value="${esc(o.projeto || "")}" placeholder="Ex.: Meso Arquitetura"></div>
-    <div class="fgf"><label class="fl">Revisão mais recente</label><input id="ob-rev" value="${esc(o.revisao || "")}" placeholder="Ex.: R02 · jul/2023"></div>
-    <div class="fgf go-span2"><label class="fl">Blocos / pavimentos (separe por vírgula)</label><input id="ob-blocos" value="${esc((o.blocos || []).map(b => b.nome).join(", ") || (o.id ? "" : "Térreo, 1º andar"))}" placeholder="Térreo, 1º andar, 2º andar, Fachada"></div>
     <div class="fgf"><label class="fl">Escopo da Vieira &amp; Silva</label><textarea id="ob-escopo" placeholder="Ex.: demolição e construção, forro, revestimentos e pintura, hidrossanitária">${esc(o.escopo || "")}</textarea></div>
     <div class="fgf"><label class="fl">Fora do escopo</label><textarea id="ob-fora" placeholder="Ex.: elétrica, ar-condicionado, esquadrias, marcenaria">${esc(o.foraEscopo || "")}</textarea></div>
+    <div class="fgf"><label class="fl">Projeto de arquitetura (escritório)</label><input id="ob-proj" value="${esc(o.projeto || "")}" placeholder="Ex.: Meso Arquitetura"></div>
+    <div class="fgf"><label class="fl">Revisão mais recente</label><input id="ob-rev" value="${esc(o.revisao || "")}" placeholder="Ex.: R02 · jul/2023"></div>
+    <div class="fgf go-span2"><label class="fl">Blocos / pavimentos (separe por vírgula)</label><input id="ob-blocos" value="${esc((o.blocos || []).map(b => b.nome).join(", "))}" placeholder="Térreo, 1º andar, 2º andar, Fachada"></div>
     <div class="fgf go-span2"><label class="fl">Observações para montar o mapa</label><textarea id="ob-obsmapa" placeholder="Algo que o Claude deve saber ao ler as pranchas">${esc(o.obsMapa || "")}</textarea></div>
-  </div><div class="go-erro" id="ob-err"></div>`;
+  </div></details>`;
 }
 function lerFormObra() {
   const d = {
@@ -620,23 +622,50 @@ function membrosHtml(o, padraoLegado = false) {
         .map(p => `<option value="${p}" ${atual === p ? "selected" : ""}>${PAPEIS[p]}</option>`).join("")}</select>`;
     return `<div class="go-membro"><div><b>${esc(u.nome || u.email)}</b><span>${esc(u.email || "")} · perfil ${esc(role)}</span></div>${sel}</div>`;
   }).join("") || '<div class="go-muted">Nenhum usuário cadastrado.</div>'}</div>
-  <div class="go-dica">Gestor: acompanha a obra, edita a EAP e aprova RDOs · Colaborador: registra RDOs e o andamento · Consulta: só visualiza. Usuários com perfil “visualizador” só podem ser Consulta.</div>`;
+  <div class="go-dica">Gestor edita as tarefas e aprova RDOs. Colaborador registra RDOs e o andamento. Consulta só vê.</div>`;
 }
 function lerMembros(raiz) {
   const membros = {};
   raiz.querySelectorAll("[data-membro]").forEach(s => { if (s.value) membros[s.dataset.membro] = s.value; });
   return { membros, membrosUids: Object.keys(membros) };
 }
+/** Etapas do pacote com a primeira e a última semana das suas tarefas. Puro — testado separadamente. */
+export function etapasDoPacote(pk) {
+  const raiz = c => String(c).trim().split(".")[0].replace(/^0+(?=\d)/, "");
+  const et = new Map();
+  for (const t of pk.tarefas) if (t.tipo === "etapa") et.set(raiz(t.codigo), { nome: String(t.descricao).trim(), ini: null, fim: null, tarefas: 0 });
+  for (const t of pk.tarefas) {
+    const e = t.tipo === "etapa" || t.tipo === "subetapa" ? null : et.get(raiz(t.codigo));
+    if (!e) continue;
+    e.tarefas++;
+    const si = Number(t.semIni), sf = t.semFim == null ? si : Number(t.semFim);
+    if (si >= 1 && sf >= si) { e.ini = e.ini == null ? si : Math.min(e.ini, si); e.fim = Math.max(e.fim || 0, sf); }
+  }
+  return [...et.values()];
+}
+function previaCronograma(pk, inicio) {
+  const semanas = Number((pk.cronograma || {}).semanas) || 0, ets = etapasDoPacote(pk);
+  if (!semanas) return "";
+  const curta = d => fmtData(d).slice(0, 5), nome = t => { const x = t.toLowerCase(); return x.charAt(0).toUpperCase() + x.slice(1); };
+  return `<div class="cr-pv">${ets.map(e => `<div class="cr-l"><span title="${esc(nome(e.nome))}">${esc(nome(e.nome))}</span><p>${e.ini == null ? "" : `<i style="left:${(e.ini - 1) / semanas * 100}%;width:${(e.fim - e.ini + 1) / semanas * 100}%" title="${inicio ? `${fmtData(inicioDaSemana(inicio, e.ini))} a ${fmtData(fimDaSemana(inicio, e.fim))}` : `Semanas ${e.ini} a ${e.fim}`}"></i>`}</p></div>`).join("")}
+    <div class="cr-l cr-x"><span></span><p><b>${inicio ? curta(inicio) : "Semana 1"}</b><b>${inicio ? curta(fimDaSemana(inicio, semanas)) : `Semana ${semanas}`}</b></p></div></div>`;
+}
 
 /** pre (opcional, vem do Comercial): { pacote, nomeArquivo, numero, nome, cliente, propostaId, aoCriar(id, nome) }. */
 async function novaObra(pre) {
   if (!pre || typeof pre !== "object" || !pre.propostaId) pre = null;
   if (pre) for (let i = 0; i < 30 && !S.usuarios.length; i++) await new Promise(r => setTimeout(r, 100));
+  // o formulário tem os mesmos campos da aba Cadastro: só um deles pode existir na página
+  if ($("obra-corpo").querySelector("#ob-nome")) $("obra-corpo").innerHTML = "";
   let pacote = null;   // pacote do orçamento carregado (cadastro automático)
-  const pkHtml = `<section class="go-sec" id="pk-box"><h3>🤖 Cadastro automático a partir do orçamento</h3>
-    <div class="go-dica" style="margin:0 0 8px">No chat, peça: <b>“monta o pacote da obra do orçamento NNN/AA”</b>. O Claude lê a proposta e o cronograma e gera o arquivo <b>pacote-obra-….json</b>. Escolha-o aqui: o formulário é preenchido e as etapas e tarefas nascem com quantidade, unidade, peso (valor orçado) e prazo — prontas para o RDO.</div>
-    <label class="btn-new go-upload">Escolher pacote (.json)<input type="file" id="pk-arq" accept=".json,application/json"></label><div id="pk-res"></div></section>`;
-  abrirModal({ titulo: "Nova obra", largura: "820px", corpo: pkHtml + formObraHtml(), rodape: `<button class="btn-cancel" onclick="GO.fecharModal()">Cancelar</button><button class="btn-save" id="ob-salvar">Cadastrar obra</button>` });
+  const doOrcamento = !!(pre && pre.pacote);
+  const pkHtml = `<section id="pk-box" class="cad-pk"><div id="pk-escolher" ${doOrcamento ? "hidden" : ""}><h4>Arquivo do orçamento</h4>
+    <div class="go-dica">Com ele, a obra já nasce com etapas, tarefas, valores e prazos.</div>
+    <label class="btn-export go-upload">Escolher arquivo<input type="file" id="pk-arq" accept=".json,application/json"></label></div><div id="pk-res"></div></section>`;
+  const equipe = S.usuarios.some(u => (u.role || "operador") !== "admin");
+  abrirModal({ titulo: "Cadastrar obra", largura: "1080px",
+    corpo: `<div class="cad-2"><div class="cad-f">${formObraHtml()}${equipe ? `<h4>Quem acessa a obra</h4><div id="ob-membros">${membrosHtml({ membros: {} })}</div>` : ""}</div>${pkHtml}</div><div class="go-erro" id="ob-err"></div>`,
+    rodape: `<button class="btn-cancel" onclick="GO.fecharModal()">Cancelar</button><button class="btn-save" id="ob-salvar">Cadastrar obra</button>` });
   $("ob-nome").addEventListener("input", () => { const pz = $("ob-pasta"); if (pz.dataset.auto === "1") pz.value = "CRM PROJETOS/" + $("ob-nome").value.trim(); });
   $("ob-pasta").addEventListener("input", () => { $("ob-pasta").dataset.auto = "0"; });
   // término previsto sugerido pelas semanas do cronograma (enquanto a pessoa não digitar outro)
@@ -645,7 +674,13 @@ async function novaObra(pre) {
     if (!sem || !ini || (fim.value && fim.dataset.auto !== "1")) return;
     fim.value = fimDaSemana(ini, sem); fim.dataset.auto = "1";
   };
-  $("ob-ini").addEventListener("change", sugerirFim);
+  // quem responde pela obra entra como Gestor, se ainda estava sem acesso
+  $("ob-resp").addEventListener("change", () => {
+    const s = $("ob-membros") && $("ob-membros").querySelector(`[data-membro="${CSS.escape($("ob-resp").value)}"]`);
+    if (s && !s.value && s.querySelector('[value="gestor"]')) s.value = "gestor";
+  });
+  const desenharPrevia = () => { const c = $("pk-cron"); if (c && pacote) c.innerHTML = previaCronograma(pacote, $("ob-ini").value || null); };
+  $("ob-ini").addEventListener("change", () => { sugerirFim(); desenharPrevia(); });
   $("ob-fim").addEventListener("input", () => { $("ob-fim").dataset.auto = "0"; });
   const carregarPacote = async (nomeArq, ler) => {
     const box = $("pk-res"); pacote = null;
@@ -655,7 +690,7 @@ async function novaObra(pre) {
       const prev = validarImportacao(pacoteParaLinhas(r.pk, null), { existentes: [], usuarios: S.usuarios });
       if (prev.erroGeral) throw new Error(prev.erroGeral);
       const ruins = prev.linhas.filter(L => L.erros.length);
-      if (ruins.length) { box.innerHTML = `<div class="go-erro">${ruins.length} linha(s) do pacote com erro — peça ao Claude para gerar de novo:<br>${esc(ruins.slice(0, 5).map(L => `${L.cod || "linha " + L.n}: ${L.erros.join(" ")}`).join(" · "))}</div>`; return; }
+      if (ruins.length) { box.innerHTML = `<div class="go-erro">${ruins.length} linha(s) do pacote com erro — peça ao Claude para gerar de novo:<br>${esc(ruins.slice(0, 5).map(L => `${L.cod || "linha " + L.n}: ${L.erros.join(" ")}`).join(" · "))}</div>`; $("pk-escolher").hidden = false; return; }
       pacote = r.pk;
       const o = pacote.obra, set = (id, v) => { if (v != null && String(v).trim() !== "") $(id).value = String(v).trim(); };
       set("ob-nome", o.nome); $("ob-nome").dispatchEvent(new Event("input")); set("ob-desc", o.descricao); set("ob-end", o.endereco); set("ob-escopo", o.escopo); set("ob-fora", o.foraEscopo);
@@ -663,10 +698,15 @@ async function novaObra(pre) {
       sugerirFim();
       const n = t => prev.linhas.filter(L => L.tipo === t).length, valor = prev.linhas.reduce((m, L) => m + (L.tipo === "tarefa" ? (L.pesoN || 0) : 0), 0);
       const cr = pacote.cronograma || {}, og = pacote.origem || {};
-      box.innerHTML = `<div class="go-ok-box" style="margin-top:8px">✔ <b>${esc(nomeArq)}</b> carregado${og.proposta ? ` · proposta ${esc(og.proposta)}` : ""}<br>${n("etapa")} etapa(s) · ${n("subetapa")} subetapa(s) · ${n("tarefa")} tarefa(s) · valor orçado ${BRL.format(valor)}${cr.semanas ? ` · ${cr.semanas} semana(s) de cronograma` : ""}<br>
-        ${Number(og.valorGlobal) > 0 && Math.abs(valor - Number(og.valorGlobal)) > 1 ? `<span style="color:var(--vs-red)">⚠ A soma das tarefas difere do valor global da proposta (${BRL.format(Number(og.valorGlobal))}). Confira antes de cadastrar.</span><br>` : ""}
-        ${cr.semanas ? ($("ob-ini").value ? "As datas das tarefas serão calculadas a partir do início previsto." : "<b>Preencha o início previsto</b> abaixo para as tarefas receberem datas (sem ele, entram sem prazo).") : "O pacote não traz cronograma: as tarefas entram sem prazo."}</div>`;
-    } catch (err) { box.innerHTML = `<div class="go-erro">${esc(err.message || String(err))}</div>`; }
+      const pico = Array.isArray(cr.efetivo) ? Math.max(0, ...cr.efetivo.map(Number).filter(Number.isFinite)) : 0;
+      const num = (v, t) => `<div><b>${v}</b><span>${t}</span></div>`, pl = (q, a, b) => q === 1 ? a : b;
+      box.innerHTML = `<div class="pk-t"><b>${og.proposta ? `Orçamento ${esc(og.proposta)}` : esc(nomeArq)}</b><span>${esc(og.cliente || "")}</span></div>
+        <div class="pk-v">${BRL.format(valor)}</div>
+        <div class="pk-n">${num(n("etapa"), pl(n("etapa"), "etapa", "etapas"))}${num(n("tarefa"), pl(n("tarefa"), "tarefa", "tarefas"))}${cr.semanas ? num(Number(cr.semanas), pl(Number(cr.semanas), "semana", "semanas")) : ""}${pico ? num(pico, "pessoas no pico") : ""}</div>
+        ${Number(og.valorGlobal) > 0 && Math.abs(valor - Number(og.valorGlobal)) > 1 ? `<div class="go-erro">A soma das tarefas é diferente do valor global da proposta (${BRL.format(Number(og.valorGlobal))}). Confira antes de cadastrar.</div>` : ""}
+        ${cr.semanas ? `<div id="pk-cron"></div>` : `<div class="go-dica">O orçamento não traz cronograma: as tarefas entram sem prazo.</div>`}`;
+      desenharPrevia();
+    } catch (err) { box.innerHTML = `<div class="go-erro">${esc(err.message || String(err))}</div>`; $("pk-escolher").hidden = false; }
   };
   $("pk-arq").onchange = e => { const f = e.target.files[0]; if (f) carregarPacote(f.name, () => f.text()); };
   if (pre) {
@@ -690,7 +730,7 @@ async function novaObra(pre) {
     if (erro) { $("ob-err").textContent = erro; return; }
     if (pacote && pacote.cronograma && pacote.cronograma.semanas && !d.inicioPrev && !$("ob-salvar").dataset.semData) {
       $("ob-salvar").dataset.semData = "1";
-      $("ob-err").textContent = "Falta o início previsto: sem ele, as tarefas ficam sem prazo. Preencha a data ou clique em Cadastrar obra de novo para seguir sem prazo.";
+      $("ob-err").textContent = "Falta o início previsto: sem ele, as tarefas ficam sem prazo. Preencha a data ou clique em Cadastrar obra de novo para seguir assim.";
       return;
     }
     let linhasValidas = [];
@@ -706,22 +746,22 @@ async function novaObra(pre) {
       const og = (pacote && pacote.origem) || {};
       const origem = pacote ? { origemOrcamento: { proposta: String(og.proposta || ""), cliente: String(og.cliente || ""), arquivo: String(og.arquivo || ""), data: String(og.data || ""), valorGlobal: Number(og.valorGlobal) || null } } : {};
       const b = writeBatch(C.db);
-      b.set(doc(C.db, "obras", id), { ...d, ...origem, ...(pre ? { propostaId: pre.propostaId } : {}), membros: {}, membrosUids: [], criadoEm: serverTimestamp(), criadoPor: uid(), atualizadoEm: serverTimestamp() });
+      b.set(doc(C.db, "obras", id), { ...d, ...origem, ...(pre ? { propostaId: pre.propostaId } : {}), ...($("ob-membros") ? lerMembros($("ob-membros")) : { membros: {}, membrosUids: [] }), criadoEm: serverTimestamp(), criadoPor: uid(), atualizadoEm: serverTimestamp() });
       regHist(b, id, { alvoTipo: "obra", alvoId: id, acao: "criar", resumo: pacote ? `Obra cadastrada a partir do orçamento ${og.proposta || ""}`.trim() : "Obra cadastrada" });
       await b.commit();
       let aviso = "";
       if (pacote) {
-        const res = await gravarItens(id, linhasValidas, [], (f, proc, tot) => { $("pk-res").innerHTML = `<div class="go-bar"><span style="width:${proc / tot * 100}%"></span></div><div class="go-muted">${f} de ${tot} gravados…</div>`; });
+        const res = await gravarItens(id, linhasValidas, [], (f, proc, tot) => { $("ob-err").innerHTML = `<div class="go-bar"><span style="width:${proc / tot * 100}%"></span></div><div class="go-muted">${f} de ${tot} gravados…</div>`; });
         const cr = pacote.cronograma;
         if (cr && Array.isArray(cr.efetivo)) await setDoc(doc(C.db, "obras", id, "cfg", "cronograma-orcamento"), { semanas: Number(cr.semanas) || cr.efetivo.length, efetivoSemanal: cr.efetivo.map(Number), hhTotal: Number(cr.hhTotal) || null, horasPorSemana: Number(cr.horasPorSemana) || 44, inicioObra: d.inicioPrev || null, proposta: String(og.proposta || ""), criadoEm: serverTimestamp() }).catch(() => {});
         const bh = writeBatch(C.db);
         regHist(bh, id, { alvoTipo: "obra", alvoId: id, acao: "importar", resumo: `Pacote do orçamento ${og.proposta || ""}: ${res.feitos} item(ns) incluído(s)${res.falhas.length ? `, ${res.falhas.length} falha(s)` : ""}`.replace("  ", " ") });
         await bh.commit().catch(() => {});
-        aviso = res.falhas.length ? ` — ${res.falhas.length} item(ns) falharam, use Tarefas › Importar` : ` com ${res.feitos} etapa(s)/tarefa(s)`;
+        aviso = res.falhas.length ? ` — ${res.falhas.length} item(ns) falharam, use Tarefas › Importar` : ` com ${linhasValidas.filter(L => L.tipo === "etapa").length} etapas e ${linhasValidas.filter(L => L.tipo === "tarefa").length} tarefas`;
       }
       if (pre) await pre.aoCriar(id, d.nome).catch(e => { console.error(e); aviso += " (a proposta não foi atualizada)"; });
-      fecharModal(); toast(`Obra cadastrada${aviso} — defina a equipe`);
-      location.hash = `#acompanhamento/${id}/cadastro`;
+      fecharModal(); toast(`Obra cadastrada${aviso}`);
+      location.hash = `#acompanhamento/${id}/painel`;
     } catch (e) { $("ob-err").textContent = erroMsg(e); $("ob-salvar").disabled = false; }
   };
 }
@@ -753,24 +793,59 @@ async function migrarLegadas() {
   };
 }
 
+/** Novos prazos das tarefas não iniciadas quando o início da obra muda. Puro — testado separadamente. */
+export function planoDePrazos(itens, de, para) {
+  const dias = de && para ? Math.round((Date.parse(para + "T00:00:00Z") - Date.parse(de + "T00:00:00Z")) / 864e5) : 0;
+  if (!dias) return { dias: 0, tarefas: [], iniciadas: 0 };
+  const datadas = itens.filter(i => i.tipo === "tarefa" && (i.inicioPrev || i.fimPrev));
+  const comecou = i => !!(i.inicioReal || Number(i.percentual) > 0 || Number(i.qtdExecutada) > 0);
+  return { dias, iniciadas: datadas.filter(comecou).length, tarefas: datadas.filter(i => !comecou(i)).map(i => ({ id: i.id, inicioPrev: i.inicioPrev ? somaDias(i.inicioPrev, dias) : null, fimPrev: i.fimPrev ? somaDias(i.fimPrev, dias) : null })) };
+}
 async function renderCadastro() {
   const o = obraAtual();
-  const corpo = $("obra-corpo");
+  const corpo = $("obra-corpo"), caixa = $("go-modal-box");
+  if (caixa && caixa.querySelector("#ob-nome")) caixa.innerHTML = "";
   corpo.innerHTML = `<div class="go-cols">
-    <section class="go-sec"><h3>Dados da obra</h3>${formObraHtml(o)}<div class="go-row-end"><button class="btn-save" id="ob-salvar">Salvar dados</button></div></section>
+    <section class="go-sec"><h3>Dados da obra</h3>${formObraHtml(o)}<div id="ob-prazos"></div><div class="go-erro" id="ob-err"></div><div class="go-row-end"><button class="btn-save" id="ob-salvar">Salvar dados</button></div></section>
     <section class="go-sec"><h3>Equipe e acesso</h3><div id="ob-membros">${membrosHtml(o)}</div><div class="go-erro" id="mb-err"></div><div class="go-row-end"><button class="btn-save" id="mb-salvar">Salvar equipe</button></div></section>
   </div>
   ${o.demo ? `<section class="go-sec go-perigo"><h3>Obra de demonstração</h3><p class="go-dica">Esta obra tem dados fictícios. Apagar remove a obra, as tarefas, os RDOs, os arquivos e o histórico dela.</p><button class="btn-danger" onclick="GO.apagarDemo()">Apagar obra de demonstração</button></section>` : ""}
   <section class="go-sec"><h3>Histórico do cadastro</h3><div id="ob-hist" class="go-muted">Carregando…</div></section>`;
+  // Mudou o início: as tarefas que ainda não começaram andam junto. Término vazio: sugere o da última tarefa.
+  const baseIni = o.inicioPrev || minData(S.itens.filter(i => i.tipo === "tarefa").map(i => i.inicioPrev));
+  const aMover = () => planoDePrazos(S.itens, baseIni, $("ob-ini").value);
+  const verPrazos = () => {
+    const box = $("ob-prazos"), m = aMover(), ultima = maxData(S.itens.filter(i => i.tipo === "tarefa").map(i => i.fimPrev));
+    if (m.tarefas.length) {
+      const n = m.tarefas.length;
+      box.innerHTML = `<label class="cad-mv"><input type="checkbox" id="ob-mover" checked><span><b>Mover junto os prazos de ${n} ${n === 1 ? "tarefa" : "tarefas"}</b>${Math.abs(m.dias)} ${Math.abs(m.dias) === 1 ? "dia" : "dias"} para ${m.dias > 0 ? "frente" : "trás"}.${m.iniciadas ? ` ${m.iniciadas === 1 ? "A tarefa que já começou não muda" : `As ${m.iniciadas} que já começaram não mudam`}.` : ""}</span></label>`;
+      if (o.fimPrev && $("ob-fim").value === ($("ob-fim").dataset.auto || o.fimPrev)) { $("ob-fim").value = somaDias(o.fimPrev, m.dias); $("ob-fim").dataset.auto = $("ob-fim").value; }
+      return;
+    }
+    if ($("ob-fim").dataset.auto && $("ob-fim").value === $("ob-fim").dataset.auto) { $("ob-fim").value = o.fimPrev || ""; $("ob-fim").dataset.auto = ""; }
+    box.innerHTML = !$("ob-fim").value && ultima ? `<div class="cad-mv"><span><b>Falta o término da obra</b>A última tarefa termina em ${fmtData(ultima)}.</span><button class="btn-export" id="ob-usar-fim">Usar essa data</button></div>` : "";
+    if ($("ob-usar-fim")) $("ob-usar-fim").onclick = () => { $("ob-fim").value = ultima; verPrazos(); };
+  };
+  $("ob-ini").addEventListener("change", verPrazos); $("ob-fim").addEventListener("change", verPrazos); verPrazos();
   $("ob-salvar").onclick = async () => {
     const { d, erro } = lerFormObra();
     if (erro) { $("ob-err").textContent = erro; return; }
+    const mv = $("ob-mover") && $("ob-mover").checked ? aMover() : null;
+    $("ob-salvar").disabled = true;
     try {
+      // no mesmo lote da obra até o limite do banco; o restante segue em lotes
+      const LOTE = 400, itens = mv ? mv.tarefas : [];
+      const gravar = (b, t) => b.update(doc(C.db, "obras", o.id, "itens", t.id), { inicioPrev: t.inicioPrev, fimPrev: t.fimPrev, atualizadoEm: serverTimestamp(), atualizadoPor: uid() });
       const b = writeBatch(C.db);
+      itens.slice(0, LOTE).forEach(t => gravar(b, t));
+      if (mv) regHist(b, o.id, { alvoTipo: "obra", alvoId: o.id, acao: "editar", resumo: `Prazos de ${itens.length} tarefa(s) movidos em ${mv.dias} dia(s)` });
       b.update(doc(C.db, "obras", o.id), { ...d, atualizadoEm: serverTimestamp() });
       regHist(b, o.id, { alvoTipo: "obra", alvoId: o.id, acao: "editar", resumo: "Dados da obra alterados", campos: diffCampos(o, d, ["nome", "descricao", "endereco", "responsavelUid", "situacao", "inicioPrev", "fimPrev", "pasta", "projeto", "revisao", "escopo", "foraEscopo", "obsMapa"]) });
-      await b.commit(); toast("Dados salvos");
-    } catch (e) { $("ob-err").textContent = erroMsg(e); }
+      await b.commit();
+      for (let i = LOTE; i < itens.length; i += LOTE) { const r = writeBatch(C.db); itens.slice(i, i + LOTE).forEach(t => gravar(r, t)); await r.commit(); }
+      toast(itens.length ? `Dados salvos e ${itens.length} ${itens.length === 1 ? "prazo movido" : "prazos movidos"}` : "Dados salvos");
+      renderCadastro();
+    } catch (e) { $("ob-err").textContent = erroMsg(e); $("ob-salvar").disabled = false; }
   };
   $("mb-salvar").onclick = async () => {
     const m = lerMembros($("ob-membros"));
@@ -2520,6 +2595,14 @@ function injetarCss() {
 .go-muted{color:#666D88;font-size:12px}
 .go-dica{font-size:11.5px;color:#666D88;line-height:1.45;margin-top:6px}
 .go-subsec{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--vs-blue);margin-top:8px;padding-top:10px;border-top:1px solid #E8EEF7}
+.cad-2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;align-items:start}.cad-2 h4{margin:18px 0 8px;font:700 15px Sora,Archivo,sans-serif;letter-spacing:-.015em}.cad-2 .cad-pk h4{margin:0}
+.cad-pk{background:#EDF2FA;border-radius:16px;padding:20px;position:sticky;top:0}.cad-pk .go-upload{margin-top:12px}#pk-escolher:not([hidden])+#pk-res:not(:empty){margin-top:18px}
+.pk-t b{display:block;font-size:14px}.pk-t span{font-size:13px;color:#535A77}.pk-v{font:800 30px/1.15 Sora,Archivo,sans-serif;letter-spacing:-.03em;margin:10px 0 14px}
+.pk-n{display:flex;gap:8px;margin-bottom:18px}.pk-n div{flex:1;background:#fff;border-radius:12px;padding:10px 12px}.pk-n b{display:block;font:800 20px/1.2 Sora,Archivo,sans-serif}.pk-n span{font-size:12px;color:#535A77}
+.cr-l{display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr);gap:10px;align-items:center;font-size:12px;color:#434A68;margin-bottom:7px}.cr-l>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cr-l p{position:relative;height:14px;border-radius:99px;background:#fff;margin:0}.cr-l i{position:absolute;top:0;bottom:0;border-radius:99px;background:var(--vs-blue)}
+.cr-x p{background:none;display:flex;justify-content:space-between;color:#21214F}
+.go-mais{margin-top:14px;border-top:1px solid #E8EEF7;padding-top:4px}.go-mais summary{cursor:pointer;font-size:13.5px;font-weight:700;color:var(--vs-blue-light);padding:9px 0}.go-mais summary span{font-weight:400;color:#666D88;margin-left:4px}
+.cad-mv{display:flex;align-items:center;gap:12px;background:#D4EEFF;border-radius:12px;padding:12px 14px;margin-top:14px;font-size:13px;color:#21214F;cursor:pointer}.cad-mv span{flex:1}.cad-mv b{display:block}.go-sec .cad-mv input{width:18px;height:18px;flex:none}
 .go-aguard{max-width:760px;margin:0 auto}
 .go-aguard-meta{margin-top:18px;grid-template-columns:150px 1fr;text-align:left}
 .go-erro{color:#B42318;font-size:12.5px;line-height:1.5;min-height:1px}
@@ -2627,6 +2710,7 @@ details.go-box summary{cursor:pointer}
 .go-barra-acoes{position:sticky;bottom:0;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;background:rgba(240,244,248,.95);backdrop-filter:blur(4px);padding:10px 0;z-index:5}
 @media(max-width:1100px){.go-tr{grid-template-columns:minmax(90px,.8fr) minmax(180px,2.4fr) 130px 130px 140px 92px}.go-tr>.go-resp,.go-tr>.go-dt:nth-child(5),.go-tr>.go-prod{display:none}}
 @media(max-width:820px){
+  .cad-2{grid-template-columns:minmax(0,1fr)}.cad-pk{position:static;order:-1;padding:16px}.pk-n{flex-wrap:wrap}.pk-n div{flex:1 1 40%}
   .go-cols,.go-grid2,.go-grid3{grid-template-columns:1fr}.go-span2{grid-column:auto}
   .go-kpis{grid-template-columns:repeat(2,1fr)}.go-kpis .go-kpi:first-child{grid-column:span 2}
   .go-th{display:none}
