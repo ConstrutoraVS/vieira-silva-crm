@@ -21,7 +21,7 @@ import {
   collection, doc, getDoc, getDocs, setDoc, updateDoc, onSnapshot, query, where,
   serverTimestamp, writeBatch, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
-import { sugerirTarefa } from "./casar-tarefas.js";
+import { sugerirTarefa, palavras } from "./casar-tarefas.js";
 
 const LIB = {
   xlsx: "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js",
@@ -1154,7 +1154,7 @@ function renderCronograma() {
     <div class="ob-q"><b>${fimObra ? fmtData(fimObra).slice(0, 5) : "—"}</b><span>${falta == null ? "término não informado" : falta > 0 ? `término previsto, ${falta === 1 ? "falta 1 dia" : `faltam ${falta} dias`}` : falta === 0 ? "término previsto, é hoje" : feito >= 100 ? "término previsto" : `término previsto, passou ${-falta} ${falta === -1 ? "dia" : "dias"}`}</span></div>
   </div>
   <section class="go-sec cg">
-    <div class="cg-t"><h3>${u.cronFiltro === "atrasadas" ? "Tarefas atrasadas" : u.cronFiltro === "semana" ? "Tarefas desta semana" : "Etapas e tarefas"}</h3>${filtro ? `<button class="fn-link" onclick="GO.filtroCron('')">Ver tudo</button>` : `<button class="fn-link" onclick="GO.abrirTudoCron()">${u.cronAbertos.size ? "Fechar etapas" : "Abrir etapas"}</button>`}<span class="go-flex"></span>${C.perfil() === "admin" && window.temMedicaoObra?.(S.obraId) ? `<button class="btn-export" onclick="medirObra('${esc(S.obraId)}')">Medir a obra</button>` : ""}${P.gerir ? `<button class="btn-export" onclick="GO.editarCronograma()">Editar cronograma</button><button class="btn-save" onclick="GO.fecharSemana()">Fechar a semana</button>` : ""}${trocaVisao()}</div>
+    <div class="cg-t"><h3>${u.cronFiltro === "atrasadas" ? "Tarefas atrasadas" : u.cronFiltro === "semana" ? "Tarefas desta semana" : "Etapas e tarefas"}</h3>${filtro ? `<button class="fn-link" onclick="GO.filtroCron('')">Ver tudo</button>` : `<button class="fn-link" onclick="GO.abrirTudoCron()">${u.cronAbertos.size ? "Fechar etapas" : "Abrir etapas"}</button>`}<span class="go-flex"></span>${C.perfil() === "admin" && window.temMedicaoObra?.(S.obraId) ? `<button class="btn-export" onclick="medirObra('${esc(S.obraId)}')">Medir a obra</button>` : ""}${P.gerir ? `<button class="btn-export" onclick="GO.atualizarOrcamento()">Orçamento mudou</button><button class="btn-export" onclick="GO.editarCronograma()">Editar cronograma</button><button class="btn-save" onclick="GO.fecharSemana()">Fechar a semana</button>` : ""}${trocaVisao()}</div>
     <div class="cg-g">
       <div class="cg-r"><span></span><span class="cg-b">${riscos.filter(d => !temHoje || Math.abs(pos(d) - pos(hoje)) > (innerWidth <= 760 ? 15 : 8)).map(d => `<small style="left:${pos(d)}%">${fmtData(d).slice(0, 5)}</small>`).join("")}</span><span></span></div>
       <div class="cg-f" aria-hidden="true"><span></span><span class="cg-b">${riscos.map(d => `<i style="left:${pos(d)}%"></i>`).join("")}${temHoje ? `<b style="left:${(pos(hoje) + pos(somaDias(hoje, 1))) / 2}%"><small>hoje</small></b>` : ""}</span><span></span></div>
@@ -1234,8 +1234,163 @@ function trazerCronograma() {
   };
 }
 
-// ---------- criar e editar o cronograma ----------
+// ---------- o orçamento mudou: a obra acompanha ----------
 const comecou = t => !!(t.inicioReal || Number(t.percentual) > 0 || Number(t.qtdExecutada) > 0);
+const parecidas = (a, b) => { const x = palavras(a), y = palavras(b); if (!x.size || !y.size) return 0; let n = 0; for (const p of x) if (y.has(p)) n++; return n / (x.size + y.size - n); };
+/**
+ * Compara as tarefas da obra com as linhas do orçamento novo (já validadas). O avanço nunca muda de tarefa.
+ * remover = false quando não se sabe se a obra veio deste orçamento: nada é apagado.
+ * Devolve { novas, mudam, saem, ficam, prazos, par, renum, antes, depois }. Puro — testado separadamente.
+ */
+export function compararOrcamento(itens, linhas, remover = true) {
+  const chave = i => i.codigoKey || codigoKey(i.codigo), igual = t => semAcento(t).replace(/[^a-z0-9]+/g, " ").trim();
+  const livres = new Set(itens), par = new Map(), porId = new Map(itens.map(i => [i.id, i])), linhaDe = new Map(linhas.map(L => [codigoKey(L.cod), L]));
+  const casar = (L, i) => { par.set(L, i); livres.delete(i); };
+  const paiOk = (L, i) => { const P = L.paiCod && linhaDe.get(codigoKey(L.paiCod)); return !P || (par.get(P) || {}).id === i.paiId; };
+  // etapas primeiro, para as tarefas saberem de que etapa são
+  for (const tipo of ["etapa", "subetapa", "tarefa"]) {
+    const ls = linhas.filter(L => L.tipo === tipo), resto = () => ls.filter(L => !par.has(L)), cands = f => [...livres].filter(i => i.tipo === tipo && f(i));
+    for (const L of resto()) { const i = cands(i => chave(i) === codigoKey(L.cod) && igual(i.descricao) === igual(L.descricao))[0]; if (i) casar(L, i); }
+    for (const L of resto()) { const c = cands(i => igual(i.descricao) === igual(L.descricao)), i = c.find(i => paiOk(L, i)) || (c.length === 1 ? c[0] : null); if (i) casar(L, i); }
+    for (const L of resto()) { const i = cands(i => chave(i) === codigoKey(L.cod) && parecidas(i.descricao, L.descricao) >= .4)[0]; if (i) casar(L, i); }
+    for (const L of resto()) { const c = cands(i => paiOk(L, i)).map(i => [i, parecidas(i.descricao, L.descricao)]).sort((a, b) => b[1] - a[1]); if (c.length && c[0][1] >= .65 && (c.length < 2 || c[0][1] - c[1][1] > .1)) casar(L, c[0][0]); }
+  }
+  const novas = linhas.filter(L => !par.has(L));
+  const tem = i => itens.some(x => x.paiId === i.id && livres.has(x) && !sai(x));   // ainda guarda alguma tarefa que fica
+  function sai(i) { return remover && livres.has(i) && !!i.importado && !i.ultimoLanc && !comecou(i) && !tem(i); }
+  const saem = [...livres].filter(sai), ficam = [...livres].filter(i => !sai(i) && i.tipo === "tarefa" && i.importado && remover);
+  // quem fica e perdeu o código para uma tarefa do orçamento ganha o próximo número livre
+  const usados = new Set(linhas.map(L => codigoKey(L.cod))), renum = new Map(), sobram = [...livres].filter(i => !sai(i));
+  sobram.forEach(i => { if (!usados.has(chave(i))) usados.add(chave(i)); else renum.set(i.id, null); });
+  for (const id of renum.keys()) {
+    const i = porId.get(id), base = i.codigo.includes(".") ? i.codigo.slice(0, i.codigo.lastIndexOf(".") + 1) : ""; let n = 1;
+    const largura = i.codigo.slice(base.length).length, cod = () => base + String(n).padStart(largura, "0");
+    while (usados.has(codigoKey(cod()))) n++;
+    renum.set(id, cod()); usados.add(codigoKey(cod()));
+  }
+  const mudam = [], prazos = [];
+  for (const [L, i] of par) {
+    const c = {}, alertas = [], P = L.paiCod && linhaDe.get(codigoKey(L.paiCod)), pai = P ? par.get(P) || null : null;
+    if (i.descricao !== L.descricao) c.descricao = L.descricao;
+    if (chave(i) !== codigoKey(L.cod)) c.codigo = L.cod;
+    if (P ? !pai || pai.id !== i.paiId : !!i.paiId) c.pai = true;
+    if (L.tipo === "tarefa") {
+      if (L.pesoN != null && Math.abs((Number(i.peso) || 0) - L.pesoN) >= .005) c.peso = L.pesoN;
+      const modo = i.modo || "manual", mesma = modo === L.modo && (modo !== "producao" || i.unidade === L.unidade);
+      if (!mesma && comecou(i)) alertas.push("A unidade mudou, mas a tarefa já começou: a quantidade ficou como estava.");
+      else {
+        if (!mesma) { c.modo = L.modo; c.unidade = L.modo === "producao" ? L.unidade : ""; }
+        if (L.modo === "producao" ? Math.abs((Number(i.qtdPrevista) || 0) - L.qtdPrevista) > 1e-9 : !mesma) c.qtdPrevista = L.modo === "producao" ? L.qtdPrevista : null;
+      }
+      if (!comecou(i) && L.inicioPrev && L.fimPrev && (i.inicioPrev !== L.inicioPrev || i.fimPrev !== L.fimPrev)) prazos.push({ i, L });
+    }
+    if (Object.keys(c).length || alertas.length) mudam.push({ i, L, c, alertas });
+  }
+  const soma = l => Math.round(l.reduce((a, x) => a + (Number(x) || 0), 0) * 100) / 100, ts = l => l.filter(i => i.tipo === "tarefa");
+  return { novas, mudam, saem, ficam, prazos, par, renum, antes: soma(ts(itens).map(i => i.peso)), depois: soma([...linhas.filter(L => L.tipo === "tarefa").map(L => L.pesoN ?? par.get(L)?.peso), ...ts(sobram).map(i => i.peso)]) };
+}
+const numeroOrc = v => { const m = String(v || "").match(/(\d{1,4})\s*[\/.-]\s*(\d{2,4})/); return m ? `${Number(m[1])}/${m[2].slice(-2)}` : ""; };
+/** Abre a comparação. pronto = pacote que já veio do Comercial. */
+async function atualizarOrcamento(pronto = null) {
+  const o = obraAtual(); if (!o || !pode().gerir) return;
+  let pk = null, cmp = null;
+  abrirModal({ titulo: "O orçamento mudou", largura: "760px",
+    corpo: `<div id="ao-arq-box"><p class="go-dica" style="margin-top:0">Escolha o arquivo “pacote-obra” do orçamento novo. Antes de mudar qualquer coisa, o sistema mostra o que ficou diferente.</p><label class="btn-export go-upload">Escolher arquivo<input type="file" id="ao-arq" accept=".json"></label></div><div id="ao-res"></div>`,
+    rodape: `<div class="go-erro" id="ao-err" style="flex:1"></div><button class="btn-cancel" onclick="GO.fecharModal()">Cancelar</button><button class="btn-save" id="ao-ok" disabled>Atualizar a obra</button>` });
+  const dinheiro = v => BRL.format(Number(v) || 0), lista = (t, l, f, cls = "") => l.length ? `<details class="ao-g ${cls}" ${l.length <= 12 ? "open" : ""}><summary>${t} <span>${l.length}</span></summary>${l.map(f).join("")}</details>` : "";
+  const linha = (cod, desc, det, v = "") => `<div class="ao-l"><b>${esc(cod)}</b><span>${esc(desc)}${det ? `<small>${det}</small>` : ""}</span><em>${v}</em></div>`;
+  const abrir = async (txt) => {
+    $("ao-err").textContent = ""; $("ao-res").innerHTML = ""; $("ao-ok").disabled = true;
+    try {
+      const r = lerPacote(typeof txt === "string" ? JSON.parse(txt) : txt); if (r.erro) throw new Error(r.erro);
+      const dele = numeroOrc((r.pk.origem || {}).proposta), daObra = numeroOrc((o.origemOrcamento || {}).proposta);
+      if (dele && daObra && dele !== daObra) throw new Error(`Este arquivo é do orçamento ${r.pk.origem.proposta}, e as tarefas desta obra vieram do ${o.origemOrcamento.proposta}. Nada foi mudado.`);
+      const v = validarImportacao(pacoteParaLinhas(r.pk, o.inicioPrev || null), { existentes: [], usuarios: S.usuarios }), ruim = v.erroGeral || (v.linhas.find(L => L.erros.length) || { erros: [] }).erros[0];
+      if (ruim) throw new Error(ruim);
+      pk = r.pk; cmp = compararOrcamento(S.itens, v.linhas, !!(dele && dele === daObra));
+      mostrar();
+    } catch (e) { $("ao-err").textContent = e instanceof SyntaxError ? "Não consegui ler este arquivo. Escolha o que começa com “pacote-obra”." : e.message; }
+  };
+  const mostrar = () => {
+    const C1 = cmp, dif = Math.round((C1.depois - C1.antes) * 100) / 100, so = C1.mudam.filter(m => !m.alertas.length && Object.keys(m.c).every(k => ["codigo", "pai"].includes(k))), reais = C1.mudam.filter(m => !so.includes(m));
+    const nada = !C1.novas.length && !C1.mudam.length && !C1.saem.length && !C1.prazos.length;
+    $("ao-arq-box").hidden = true; $("ao-ok").disabled = nada;
+    const oque = m => { const i = m.i, c = m.c, p = [];
+      if (c.descricao) p.push(`Antes: ${esc(i.descricao)}`);
+      if ("qtdPrevista" in c) { p.push(`Quantidade: ${i.qtdPrevista ? `${fmtNum(i.qtdPrevista)} ${esc(i.unidade || "")}` : "sem"} → ${c.qtdPrevista ? `${fmtNum(c.qtdPrevista)} ${esc(c.unidade ?? i.unidade ?? "")}` : "sem"}`);
+        const a = calcAvanco(i)?.avanco ?? 0, b = calcAvanco({ ...i, ...c })?.avanco ?? 0; if (a > 0 && Math.round(a) !== Math.round(b)) p.push(`O feito é o mesmo; a porcentagem vai de ${fmtPct(Math.round(a))} para ${fmtPct(Math.round(b))}`); }
+      if ("peso" in c) p.push(`Valor: ${dinheiro(i.peso)} → ${dinheiro(c.peso)}`);
+      return [...p, ...m.alertas].join("<br>"); };
+    $("ao-res").innerHTML = `<div class="ao-t"><div><small>Valor na obra</small><b>${dinheiro(C1.antes)}</b></div><i aria-hidden="true">→</i><div><small>Com o orçamento novo</small><b>${dinheiro(C1.depois)}</b></div>${dif ? `<span class="${dif > 0 ? "m" : ""}">${dif > 0 ? "+" : "−"} ${dinheiro(Math.abs(dif))}</span>` : `<span>Mesmo valor</span>`}</div>
+      ${nada ? `<p class="ob-nada">Nada mudou nas tarefas. A obra já está igual a este orçamento.</p>` : ""}
+      ${lista("Entram na obra", C1.novas, L => linha(L.cod, L.tipo === "tarefa" ? L.descricao : `Etapa: ${L.descricao}`, L.tipo === "tarefa" && L.qtdPrevista ? `${fmtNum(L.qtdPrevista)} ${esc(L.unidade)}` : "", L.pesoN ? dinheiro(L.pesoN) : ""))}
+      ${lista("Mudam", reais, m => linha(m.L.cod, m.L.descricao, oque(m)))}
+      ${lista("Saem da obra", C1.saem, i => linha(i.codigo, i.tipo === "tarefa" ? i.descricao : `Etapa: ${i.descricao}`, "", i.peso ? dinheiro(i.peso) : ""))}
+      ${lista("Saíram do orçamento, mas já têm avanço: ficam na obra", C1.ficam, i => linha(C1.renum.get(i.id) || i.codigo, i.descricao, `${fmtPct(Math.round(calcAvanco(i)?.avanco ?? 0))} pronto`, i.peso ? dinheiro(i.peso) : ""), "av")}
+      ${so.length ? `<p class="go-dica">${so.length === 1 ? "1 item só muda" : `${so.length} itens só mudam`} de número ou de etapa.</p>` : ""}
+      ${C1.prazos.length ? `<label class="ao-p"><input type="checkbox" id="ao-prazos"><span>Usar também os prazos do orçamento novo<small>${C1.prazos.length === 1 ? "1 tarefa muda" : `${C1.prazos.length} tarefas mudam`} de data. As que já começaram não mudam.</small></span></label>` : ""}
+      ${nada ? "" : `<p class="go-dica">O avanço já lançado, os RDOs e as medições continuam guardados.</p>`}`;
+    const ch = $("ao-prazos"), soPrazo = !C1.novas.length && !C1.mudam.length && !C1.saem.length;
+    if (ch) { if (soPrazo) $("ao-ok").disabled = true; ch.onchange = () => { if (soPrazo) $("ao-ok").disabled = !ch.checked; }; }
+  };
+  $("ao-arq").onchange = async e => { const f = e.target.files[0]; if (f) await abrir(await f.text()); e.target.value = ""; };
+  $("ao-ok").onclick = async () => {
+    $("ao-ok").disabled = true; const comPrazos = !!$("ao-prazos")?.checked;
+    try {
+      await gravarOrcamento(o, pk, cmp, comPrazos, (f, t) => { $("ao-err").textContent = `${f} de ${t} gravados…`; });
+      S.ui.cronAbertos = null; fecharModal(); toast("Obra atualizada pelo orçamento"); desenhar();
+    } catch (e) { console.error(e); $("ao-err").textContent = `${erroMsg(e)} Abra o arquivo de novo para terminar: o que já entrou não se repete.`; }
+  };
+  if (pronto) { $("ao-arq-box").hidden = true; await abrir(pronto); }
+}
+async function gravarOrcamento(o, pk, cmp, comPrazos, aoProgresso) {
+  const { novas, mudam, saem, prazos, par, renum } = cmp, por = new Map(S.itens.map(i => [i.id, i])), chave = i => i.codigoKey || codigoKey(i.codigo);
+  const muda = new Map(mudam.map(m => [m.i.id, m])), idDe = new Map(), ordens = new Map();
+  for (const [L, i] of par) idDe.set(codigoKey(L.cod), i.id);
+  for (const L of novas) idDe.set(codigoKey(L.cod), doc(COL("itens")).id);
+  const paiDe = L => L.paiCod ? idDe.get(codigoKey(L.paiCod)) : null, prox = p => { const v = (ordens.get(p || "") || 0) + 1000; ordens.set(p || "", v); return v; };
+  const ordem = new Map([...par.keys(), ...novas].sort((a, b) => a.n - b.n).map(L => [L, prox(paiDe(L))]));
+  const grava = [];   // cada entrada mexe em um item; o código novo entra na mesma gravação do item
+  for (const L of novas) grava.push([0, b => { b.set(R("codigos", codigoKey(L.cod)), { itemId: idDe.get(codigoKey(L.cod)), codigo: L.cod }); b.set(R("itens", idDe.get(codigoKey(L.cod))), itemImportado(L, paiDe(L), ordem.get(L))); }]);
+  const datas = new Map(comPrazos ? prazos.map(p => [p.i.id, { inicioPrev: p.L.inicioPrev, fimPrev: p.L.fimPrev }]) : []);
+  const editar = (i, d) => grava.push([1, b => {
+    if (d.codigoKey) b.set(R("codigos", d.codigoKey), { itemId: i.id, codigo: d.codigo });
+    b.update(R("itens", i.id), { ...d, atualizadoEm: serverTimestamp(), atualizadoPor: uid() });
+    const c = diffCampos(i, { ...i, ...d }, ["codigo", "descricao", "qtdPrevista", "unidade", "peso", "inicioPrev", "fimPrev"]);
+    if (c && Object.keys(c).length) regHist(b, o.id, { alvoTipo: "item", alvoId: i.id, acao: "editar", resumo: `Atualizada pelo orçamento ${(pk.origem || {}).proposta || ""}`.trim(), campos: c });
+  }]);
+  for (const [L, i] of par) {
+    const c = muda.get(i.id)?.c || {}, d = { ...datas.get(i.id) };
+    for (const k of ["descricao", "peso", "modo", "unidade", "qtdPrevista"]) if (k in c) d[k] = c[k];
+    if (c.codigo) Object.assign(d, { codigo: c.codigo, codigoKey: codigoKey(c.codigo) });
+    if (c.pai) d.paiId = paiDe(L);
+    if ((novas.length || c.pai || c.codigo) && i.ordem !== ordem.get(L)) d.ordem = ordem.get(L);
+    if (Object.keys(d).length) editar(i, d);
+  }
+  for (const [id, cod] of renum) editar(por.get(id), { codigo: cod, codigoKey: codigoKey(cod) });
+  // 1º: tira o que saiu e solta os números que trocam de dono; 2º: grava o resto
+  const sai = new Set(saem.map(i => i.id)), solta = new Set([...saem.map(chave), ...mudam.filter(m => m.c.codigo).map(m => chave(m.i)), ...[...renum.keys()].map(id => chave(por.get(id)))]);
+  const fase1 = [...[...solta].map(k => b => b.delete(R("codigos", k))), ...saem.map(i => b => { b.delete(R("itens", i.id)); regHist(b, o.id, { alvoTipo: "item", alvoId: i.id, acao: "excluir", resumo: `${TIPOS[i.tipo]} ${i.codigo} saiu do orçamento`, campos: { descricao: { antes: i.descricao, depois: null } } }); })];
+  const total = fase1.length + grava.length; let feitos = 0;
+  const gravarTodos = async l => { for (let k = 0; k < l.length; k += LOTE_IMPORT) { const b = writeBatch(C.db), parte = l.slice(k, k + LOTE_IMPORT); parte.forEach(f => f(b)); await b.commit(); feitos += parte.length; aoProgresso(feitos, total); } };
+  await gravarTodos(fase1);
+  await gravarTodos(grava.sort((a, b) => a[0] - b[0]).map(g => g[1]));
+  const b = writeBatch(C.db), og = pk.origem || {}, cr = pk.cronograma || {};
+  regHist(b, o.id, { alvoTipo: "obra", alvoId: o.id, acao: "importar", resumo: `Orçamento ${og.proposta || ""} atualizado: ${novas.length} entram, ${mudam.length} mudam, ${sai.size} saem`.replace("  ", " ") });
+  if (pode().admin) b.update(doc(C.db, "obras", o.id), { origemOrcamento: { ...(o.origemOrcamento || {}), proposta: String(og.proposta || (o.origemOrcamento || {}).proposta || ""), cliente: String(og.cliente || (o.origemOrcamento || {}).cliente || ""), arquivo: String(og.arquivo || ""), data: String(og.data || ""), valorGlobal: Number(og.valorGlobal) || null },
+    ...(comPrazos && o.inicioPrev && Number(cr.semanas) ? { fimPrev: fimDaSemana(o.inicioPrev, Number(cr.semanas)) } : {}), atualizadoEm: serverTimestamp() });
+  await b.commit();
+}
+/** Chamada pelo Comercial depois de importar o orçamento novo de uma proposta que já tem obra. */
+async function obraPeloOrcamento(obraId, texto) {
+  location.hash = `#acompanhamento/${encodeURIComponent(obraId)}/tarefas`;
+  for (let i = 0; i < 60 && !(S.obraId === obraId && S.itensProntos && S.modelo); i++) await new Promise(r => setTimeout(r, 200));
+  if (S.obraId !== obraId || !S.itensProntos) return;
+  if (!S.itens.length) { toast("Esta obra ainda não tem tarefas: use Importar"); return; }
+  await atualizarOrcamento(texto);
+}
+
+// ---------- criar e editar o cronograma ----------
 /**
  * Muda as datas de uma ou mais tarefas (grupo) e empurra, ou adianta, os mesmos dias em tudo que começava depois delas.
  * Tarefa que já começou não é empurrada. Devolve Map id → { inicioPrev, fimPrev }, só com o que mudou. Puro — testado separadamente.
@@ -3000,6 +3155,13 @@ async function modeloPlanilha() {
   ws["!cols"] = [8, 9, 36, 10, 16, 14, 14, 11, 12, 8, 8, 36].map(w => ({ wch: w }));
   const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, "Tarefas"); X.writeFile(wb, "modelo-importacao-tarefas.xlsx");
 }
+function itemImportado(L, paiId, ordem) {
+  const d = { tipo: L.tipo, codigo: L.cod, codigoKey: codigoKey(L.cod), descricao: L.descricao, paiId, ordem,
+    responsavelUid: L.respUid || null, responsavelNome: L.respUid ? nomeUsuario(L.respUid) : "", inicioPrev: L.inicioPrev, fimPrev: L.fimPrev, observacoes: L.obs, anexos: [],
+    qtdExecutada: 0, criadoEm: serverTimestamp(), criadoPor: uid(), atualizadoEm: serverTimestamp(), atualizadoPor: uid(), importado: true };
+  if (L.tipo === "tarefa") Object.assign(d, { modo: L.modo, percentual: 0, qtdPrevista: L.modo === "producao" ? L.qtdPrevista : null, unidade: L.modo === "producao" ? L.unidade : "", peso: L.pesoN, inicioReal: null, fimReal: null });
+  return d;
+}
 /** Grava etapas/subetapas/tarefas já validadas numa obra (existente ou recém-criada). Usada pela planilha e pelo pacote do orçamento. */
 async function gravarItens(obraId, validas, existentes, aoProgresso = () => {}) {
   const Ro = (...p) => doc(C.db, "obras", obraId, ...p);
@@ -3017,11 +3179,7 @@ async function gravarItens(obraId, validas, existentes, aoProgresso = () => {}) 
     for (const L of lote) {
       const id = ids.get(codigoKey(L.cod)), key = codigoKey(L.cod);
       b.set(Ro("codigos", key), { itemId: id, codigo: L.cod });
-      const d = { tipo: L.tipo, codigo: L.cod, codigoKey: key, descricao: L.descricao, paiId: L.paiCod ? ids.get(codigoKey(L.paiCod)) : null, ordem: ordemDe.get(L.n),
-        responsavelUid: L.respUid || null, responsavelNome: L.respUid ? nomeUsuario(L.respUid) : "", inicioPrev: L.inicioPrev, fimPrev: L.fimPrev, observacoes: L.obs, anexos: [],
-        qtdExecutada: 0, criadoEm: serverTimestamp(), criadoPor: uid(), atualizadoEm: serverTimestamp(), atualizadoPor: uid(), importado: true };
-      if (L.tipo === "tarefa") Object.assign(d, { modo: L.modo, percentual: 0, qtdPrevista: L.modo === "producao" ? L.qtdPrevista : null, unidade: L.modo === "producao" ? L.unidade : "", peso: L.pesoN, inicioReal: null, fimReal: null });
-      b.set(Ro("itens", id), d);
+      b.set(Ro("itens", id), itemImportado(L, L.paiCod ? ids.get(codigoKey(L.paiCod)) : null, ordemDe.get(L.n)));
     }
     try { await b.commit(); feitos += lote.length; }
     catch (e) { falhas.push(...lote.map(L => `${L.cod}: ${erroMsg(e)}`)); }
@@ -3348,7 +3506,7 @@ window.GO = {
   filtroCron: k => { S.ui.cronFiltro = S.ui.cronFiltro === k ? "" : k; renderCronograma(); },
   abrirEtapaCron: id => { const a = S.ui.cronAbertos; if (S.ui.cronFiltro) return; a.has(id) ? a.delete(id) : a.add(id); renderCronograma(); },
   abrirTudoCron: () => { S.ui.cronAbertos = S.ui.cronAbertos.size ? new Set() : new Set(S.itens.filter(i => i.tipo !== "tarefa").map(i => i.id)); renderCronograma(); },
-  trazerCronograma, editarCronograma, novaLinhaEd, salvarEd,
+  trazerCronograma, obraPeloOrcamento, atualizarOrcamento: (...a) => atualizarOrcamento(...a), editarCronograma, novaLinhaEd, salvarEd,
   tirarLinhaEd: id => { const e = S.ui.cronEd, fora = new Set([id, ...dentroEd(id).map(l => l.id)]); guardarPasso(); e.linhas = e.linhas.filter(l => !fora.has(l.id)); renderEditorCron(); },
   desfazerEd: () => { const e = S.ui.cronEd; if (e.passos.length) e.linhas = e.passos.pop(); e.aviso = ""; e.base = null; renderEditorCron(); },
   sairEd: async () => { const m = mudancasEd(), n = m.novas.filter(l => l.descricao.trim()).length + m.tiradas.length + m.nomes.length + m.prazos.length; if (n && (await perguntar("Descartar", "O que você mudou no cronograma não será salvo.", { botao: "Descartar", perigo: true })) === null) return; S.ui.cronEd = null; desenhar(); },
@@ -3528,6 +3686,11 @@ details.go-box summary{cursor:pointer}
 .go-ativ-c{display:flex;gap:10px;margin-top:6px;flex-wrap:wrap}.go-ativ-c .fgf{min-width:180px}
 .go-ativ-i{font-size:11.5px;color:#5D6480;margin-top:5px}
 .go-picker{position:relative;margin:8px 0}
+.ao-t{display:flex;align-items:center;gap:18px;flex-wrap:wrap;background:#F3F7FD;border-radius:12px;padding:14px 18px;margin-bottom:12px}.ao-t small{display:block;font-size:12px;color:#5D6480}.ao-t b{font:700 19px Sora,Archivo,sans-serif;color:#21214F}.ao-t i{font-style:normal;color:#5D6480}.ao-t span{margin-left:auto;font-weight:700;font-size:14px;color:#21214F}
+.ao-g{margin-top:10px}.ao-g summary{cursor:pointer;font:700 14px Sora,Archivo,sans-serif;color:#21214F;padding:6px 0}.ao-g summary span{background:#D4EEFF;border-radius:9px;padding:1px 8px;font-size:12px;margin-left:4px}.ao-g.av summary span{background:#FFE9C2}
+.ao-l{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:10px;padding:9px 2px;border-top:1px solid #EDF1F7;font-size:13.5px;color:#21214F}.ao-l small{display:block;font-size:12.5px;color:#5D6480;line-height:1.5;margin-top:2px}.ao-l em{font-style:normal;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ao-p{display:flex;gap:10px;align-items:flex-start;background:#F3F7FD;border-radius:12px;padding:12px 14px;margin-top:14px;font-size:13.5px;color:#21214F;cursor:pointer}.ao-p input{width:18px;height:18px;flex:none}.ao-p small{display:block;color:#5D6480;font-size:12.5px}
+#go-modal:has(#ao-res) .mf{position:sticky;bottom:0;z-index:25;align-items:center}
 #go-modal:has(.fs-s) .mf{position:sticky;bottom:0;z-index:25;align-items:center}
 .fs-s{display:flex;align-items:center;justify-content:center;gap:14px;font-family:Sora,sans-serif;color:#21214F;font-size:15px}.fs-e{text-align:center;color:#5D6480;font-size:13px;margin:8px 0 4px}
 .fs-g{font-family:Sora,sans-serif;font-size:13.5px;color:#21214F;margin:18px 0 8px}.fs-t{border:1px solid #E2E9F3;border-radius:12px;padding:11px 13px;margin-bottom:8px}.fs-t.on{border-color:#2C74DD;background:#F7FBFF}

@@ -1130,7 +1130,7 @@
         const v=p&&valorAtual(p);
         el.textContent=!p?'':!v?'O valor da proposta será preenchido.':Math.abs(v-valor)<.01?'O valor é o mesmo. Só o arquivo e a data serão atualizados.':`Entra como Rev${String((p.revisoes||[]).length+1).padStart(2,'0')}: de ${reais(v)} para ${reais(valor)}.`;
         if(p&&Number(p.etapa)>=6) el.textContent+=` A proposta continua em ${STAGE_SHORT[p.etapa]}.`;
-        if(p&&p.obraId) el.textContent+=' A obra já cadastrada não muda sozinha.';
+        if(p&&p.obraId) el.textContent+=' Depois de salvar, você vê o que muda na obra e confirma.';
       };
       document.getElementById('imp-destino')?.addEventListener('change',efeito);efeito();
       ok.disabled=false;
@@ -1152,6 +1152,11 @@
         if(colunaDe(p)===2){x.etapa=4;hist.push({txt:'Movida para Enviados',ts:nowStr()});}
         await updateDoc(doc(db,'propostas',p.id),{...pacote,...x,hist});
         showToast('Proposta atualizada!');
+        if(p.obraId){
+          const texto=_imp.texto,obraId=p.obraId;closeModal('modal-importar');_imp=null;
+          try{await carregarGO();await window.GO.obraPeloOrcamento(obraId,texto);}catch(e){console.error(e);showToast('Proposta salva. Abra a obra para atualizar as tarefas.');}
+          return;
+        }
       }else{
         const sel=document.getElementById('imp-cliente').value;
         if(!sel){erro.textContent='Selecione o cliente.';ok.disabled=false;return;}
