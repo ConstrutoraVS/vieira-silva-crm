@@ -1039,6 +1039,38 @@
     closeModal('modal-perdeu');
   };
 
+  // ---- SERVIÇO E OBRA ANDAM JUNTOS ----
+  // Quem começa ou termina de um lado muda o outro também.
+  const diasDoPrazo=(a,b)=>a&&b&&b>=a?Math.round((Date.parse(b)-Date.parse(a))/864e5)+1:0;
+  /** O que muda no serviço quando a obra é cadastrada ou muda de situação. */
+  function servicoPelaObra(o,p){
+    const x={},sit=p.srvStatus||'nao_iniciado';
+    if(o.inicioPrev&&!p.srvDataInicio) x.srvDataInicio=o.inicioPrev;
+    if(diasDoPrazo(o.inicioPrev,o.fimPrev)&&!p.srvPrazoDias) x.srvPrazoDias=diasDoPrazo(o.inicioPrev,o.fimPrev);
+    if(o.situacao==='em_andamento'&&sit!=='iniciado'){x.srvStatus='iniciado';x.srvDataFim='';if(!p.srvDataInicio&&!x.srvDataInicio)x.srvDataInicio=hojeLocal();}
+    if(o.situacao==='concluida'&&sit!=='concluido'){x.srvStatus='concluido';x.srvDataFim=hojeLocal();}
+    return x;
+  }
+  async function servicoDaObra(obraId,p){
+    try{const s=await getDoc(doc(db,'obras',obraId));return s.exists()?servicoPelaObra(s.data(),p):{};}catch(e){console.warn('obra',e);return {};}
+  }
+  /** Chamada pelo módulo de obras quando a situação muda lá. */
+  window.obraMudou=async(obraId,o)=>{
+    for(const p of propostas.filter(x=>x.obraId===obraId&&Number(x.etapa)===6)){
+      const x=servicoPelaObra(o,p);
+      if(x.srvStatus) await updateDoc(doc(db,'propostas',p.id),x);
+    }
+  };
+  /** Iniciar ou concluir o serviço muda a obra. Só o administrador grava em obras; com mais de um serviço na mesma obra, ela só termina quando todos terminam. */
+  async function obraPeloServico(p,situacao){
+    if(!p?.obraId||currentUserRole!=='admin') return;
+    if(situacao==='concluida'&&propostas.some(x=>x.id!==p.id&&x.obraId===p.obraId&&Number(x.etapa)===6&&x.srvStatus!=='concluido')) return;
+    try{
+      const ref=doc(db,'obras',p.obraId),s=await getDoc(ref),atual=s.exists()?s.data().situacao:situacao;
+      if(atual!==situacao&&!(situacao==='em_andamento'&&atual!=='nao_iniciada')) await updateDoc(ref,{situacao,atualizadoEm:serverTimestamp()});
+    }catch(e){console.error(e);showToast('O serviço mudou, mas a obra não. Mude a situação dela em Gestão de Obras.');}
+  }
+
   /** Abre o cadastro da obra já preenchido e, ao concluir, liga a obra à proposta. */
   window.cadastrarObraDaProposta=async(id)=>{
     const p=propostas.find(x=>x.id===id);if(!p)return;
@@ -1047,7 +1079,7 @@
       location.hash='#acompanhamento';
       await g.rotear([]);
       await window.GO.novaObra({propostaId:id,numero:numeroDe(p),nome:tituloDe(p),cliente:p.cliente||'',pacote:p.pacoteObra||null,nomeArquivo:p.pacoteArquivo||'',
-        aoCriar:(obraId,obraNome)=>updateDoc(doc(db,'propostas',id),{obraId,obraNome,pacoteObra:null,hist:[...((propostas.find(x=>x.id===id)||p).hist||[]),{txt:'Obra cadastrada: '+obraNome,ts:nowStr()}]})});
+        aoCriar:async(obraId,obraNome)=>updateDoc(doc(db,'propostas',id),{obraId,obraNome,...await servicoDaObra(obraId,propostas.find(x=>x.id===id)||p),pacoteObra:null,hist:[...((propostas.find(x=>x.id===id)||p).hist||[]),{txt:'Obra cadastrada: '+obraNome,ts:nowStr()}]})});
     }catch(e){console.error(e);showToast('Não foi possível abrir o cadastro da obra.');}
   };
 
@@ -1353,17 +1385,17 @@
     abrirAcaoServico(p,'Iniciar serviço',`<div class="fn-par"><div><label class="fl" for="sa-data">Data de início</label><input id="sa-data" type="date" value="${escH(p.srvDataInicio||hojeLocal())}"></div><div><label class="fl" for="sa-prazo">Prazo (dias corridos)</label><input id="sa-prazo" type="number" min="1" placeholder="Ex.: 60" value="${Number(p.srvPrazoDias)||''}"></div></div>`,'Iniciar',b=>{
       const ini=document.getElementById('sa-data').value;
       if(!ini){showToast('Informe a data de início.');return false;}
-      return gravarServico(id,{srvStatus:'iniciado',srvDataInicio:ini,srvPrazoDias:parseInt(document.getElementById('sa-prazo').value)||0,srvDataFim:''},'Serviço iniciado!',b);
+      return gravarServico(id,{srvStatus:'iniciado',srvDataInicio:ini,srvPrazoDias:parseInt(document.getElementById('sa-prazo').value)||0,srvDataFim:''},p.obraId?'Serviço e obra em andamento!':'Serviço iniciado!',b).then(async ok=>{if(ok)await obraPeloServico(p,'em_andamento');return ok;});
     });
   };
   window.concluirServico=id=>{
     const p=propostas.find(x=>x.id===id);if(!p)return;
     const x=dadosServico(p);
-    abrirAcaoServico(p,'Concluir serviço',`<div><label class="fl" for="sa-data">Data de conclusão</label><input id="sa-data" type="date" value="${hojeLocal()}"></div>${x.saldo?`<div class="fn-dica">Ainda falta medir <b>${reais(x.saldo)}</b>. Você pode concluir e lançar a medição depois.</div>`:''}`,'Concluir',b=>{
+    abrirAcaoServico(p,'Concluir serviço',`<div><label class="fl" for="sa-data">Data de conclusão</label><input id="sa-data" type="date" value="${hojeLocal()}"></div>${x.saldo?`<div class="fn-dica">Ainda falta medir <b>${reais(x.saldo)}</b>. Você pode concluir e lançar a medição depois.</div>`:''}${p.obraId&&podeCadastrarObra()&&!propostas.some(y=>y.id!==p.id&&y.obraId===p.obraId&&Number(y.etapa)===6&&y.srvStatus!=='concluido')?'<div class="fn-dica">A obra também passa para concluída.</div>':''}`,'Concluir',b=>{
       const fim=document.getElementById('sa-data').value;
       if(!fim){showToast('Informe a data de conclusão.');return false;}
       if(x.ini&&fim<x.ini){showToast('A conclusão não pode ser antes do início.');return false;}
-      return gravarServico(id,{srvStatus:'concluido',srvDataFim:fim},'Serviço concluído!',b);
+      return gravarServico(id,{srvStatus:'concluido',srvDataFim:fim},'Serviço concluído!',b).then(async ok=>{if(ok)await obraPeloServico(p,'concluida');return ok;});
     });
   };
 
@@ -1407,6 +1439,7 @@
             <span class="srv-med-row-data">${m.data ? escH(formatDateBR(m.data)) : ''}</span>
           </div>
           <span class="srv-med-row-val">${reais(m.valor)}</span>
+          <button type="button" class="fn-tag" onclick="pdfMedicao('${escH(_srvEditId)}','${escH(m.id)}',this)">PDF</button>
           <button type="button" class="contato-del-btn" onclick="removerMedicao(${i})">✕</button>
         </div>`).join('');
     }
@@ -1454,7 +1487,7 @@
     _md=null;
     document.getElementById('md-titulo').textContent=`${n}ª medição`;
     document.getElementById('md-ref').textContent=[numeroDe(p),tituloDe(p),p.cliente].filter(Boolean).join(' · ');
-    ['md-salvar','md-aprovar','md-descartar'].forEach(b=>document.getElementById(b).style.display='none');
+    ['md-salvar','md-aprovar','md-descartar','md-pdf'].forEach(b=>document.getElementById(b).style.display='none');
     corpo.innerHTML='<div class="empty">Lendo o avanço da obra…</div>';
     document.getElementById('modal-md').classList.add('open');
     const semTela=(t,d)=>corpo.innerHTML=`<div class="empty">${t}<br><small>${d}</small><div style="margin-top:12px"><button class="fn-link" onclick="digitarMedicao('${escH(id)}')">Digitar o valor</button></div></div>`;
@@ -1486,7 +1519,7 @@
       ${c.valor<.01?`<div class="fn-dica">${c.valor<=-.01?`O que já foi medido passa do avanço da obra em ${dinheiro(-c.valor)}. Não há nada novo para medir.`:'Não há nada novo para medir desde a última medição.'}</div>`:''}
       ${aberta?'':`<button class="fn-link md-dg" onclick="digitarMedicao('${escH(p.id)}')">Prefiro digitar o valor</button>`}`;
     const bt=(id,on)=>document.getElementById(id).style.display=on?'':'none',nada=c.valor<.01;
-    bt('md-salvar',true);bt('md-aprovar',podeAprovar());bt('md-descartar',!!aberta);
+    bt('md-salvar',true);bt('md-aprovar',podeAprovar());bt('md-descartar',!!aberta);bt('md-pdf',!nada);
     document.getElementById('md-salvar').disabled=document.getElementById('md-aprovar').disabled=nada;
     document.getElementById('md-salvar').textContent=aberta?'Salvar mudanças':'Deixar para aprovar';
   }
@@ -1513,7 +1546,7 @@
         const s=await tx.get(ref),d=s.data()||{},ab=d.srvMedicaoAberta||null;
         if(md.marcaDe(d.srvMedicoes)!==md.marca||(ab?.em||'')!==(md.aberta?.em||'')||Math.abs(valorDe({etapa:6,...d})-c.contrato)>=.01) throw Object.assign(new Error('mudou'),{mudou:true});
         if(!aprovar){tx.update(ref,{srvMedicaoAberta:{desc,data:md.data,valor:c.valor,ate,por:ab?.por||quem,porNome:ab?.porNome||nome,em:agora}});return;}
-        tx.update(ref,{srvMedicaoAberta:null,srvMedicoes:[...(d.srvMedicoes||[]),{id:String(Date.now()),desc:desc||`${(d.srvMedicoes||[]).length+1}ª medição`,data:md.data,valor:c.valor,avanco:Math.round(c.pct*100)/100,itens:c.itens,porNome:ab?.porNome||nome,aprovadoPor:quem,aprovadoPorNome:nome,aprovadoEm:agora}]});
+        tx.update(ref,{srvMedicaoAberta:null,srvMedicoes:[...(d.srvMedicoes||[]),{id:String(Date.now()),desc:desc||`${(d.srvMedicoes||[]).length+1}ª medição`,data:md.data,valor:c.valor,avanco:Math.round(c.pct*100)/100,contrato:c.contrato,medidoAntes:c.medido,etapas:c.etapas,itens:c.itens,porNome:ab?.porNome||nome,aprovadoPor:quem,aprovadoPorNome:nome,aprovadoEm:agora}]});
       });
       closeModal('modal-md');_md=null;
       showToast(aprovar?'Medição aprovada! A nota já está em Notas Fiscais, a emitir.':'Medição salva, esperando aprovação.');
@@ -1523,6 +1556,25 @@
       else showToast('Não foi possível salvar. Tente de novo.');
     }finally{botao.disabled=false;}
   }
+  // PDF para o cliente. A medição aprovada sai como foi aprovada; sem detalhe por tarefa (valor digitado), sai só com o valor.
+  async function baixarPdfMedicao(p,i,m,botao){
+    botao.disabled=true;
+    try{
+      const [{libPdf},{montarPdfMedicao}]=await Promise.all([import('./obras/gestao-obras.js'),import('./obras/pdf-medicao.js')]);
+      let o=null;if(p.obraId)try{const s=await getDoc(doc(db,'obras',p.obraId));o=s.exists()?s.data():null;}catch(e){console.warn('obra',e);}
+      const soma=xs=>Math.round(xs.reduce((a,x)=>a+Number(x.valor||0),0)*100)/100,itens=m.itens||[];
+      const pdf=await montarPdfMedicao({jsPDF:await libPdf(),
+        obra:{nome:o?.nome||tituloDe(p),cliente:p.cliente||o?.cliente||'',endereco:o?.endereco||'',proposta:numeroDe(p)},
+        m:{numero:i+1,desc:m.desc||'',data:m.data,valor:Number(m.valor)||0,contrato:m.contrato||valorDe(p),antes:m.medidoAntes??soma((p.srvMedicoes||[]).slice(0,i)),
+          etapas:(m.etapas||[]).map(e=>({...e,descricao:frase(e.descricao)})),itens:itens.map(x=>({...x,etapa:frase(x.etapa||'')})),ajuste:itens.length?Math.round((Number(m.valor)-soma(itens))*100)/100:0,
+          aprovada:!m.previa,aprovador:m.aprovadoPorNome||''},
+        fmt:{data:d=>d?formatDateBR(d):'',dinheiro,pct:pctTxt}});
+      pdf.save(`Medição ${i+1} ${[numeroDe(p),p.cliente].filter(Boolean).join(' ')}.pdf`.replace(/[\\/:*?"<>|]/g,'-'));
+    }catch(e){console.error(e);showToast('Não foi possível gerar o PDF. Tente de novo.');}
+    finally{botao.disabled=false;}
+  }
+  window.pdfMedicao=(pid,mid,botao)=>{const p=propostas.find(x=>x.id===pid),i=(p?.srvMedicoes||[]).findIndex(m=>m.id===mid);if(i<0){showToast('Salve o serviço antes de baixar o PDF.');return;}return baixarPdfMedicao(p,i,p.srvMedicoes[i],botao);};
+  window.previaMedicao=botao=>{const c=_md?.calc;if(c)return baixarPdfMedicao(_md.p,(_md.p.srvMedicoes||[]).length,{desc:_md.desc,data:_md.data,valor:Math.max(0,c.valor),contrato:c.contrato,medidoAntes:c.medido,etapas:c.etapas,itens:c.itens,previa:true},botao);};
   window.salvarMedicaoAberta=()=>gravarMedicao(false);
   window.aprovarMedicao=()=>gravarMedicao(true);
   window.descartarMedicao=async()=>{if(_md&&await gravarServico(_md.p.id,{srvMedicaoAberta:null},'Medição descartada.',document.getElementById('md-descartar'))){closeModal('modal-md');_md=null;}};
@@ -1564,6 +1616,7 @@
       srvMedicoes: _srvMedicoes
     };
     await updateDoc(doc(db, 'propostas', id), dados);
+    if (situacao !== (antes?.srvStatus || 'nao_iniciado') && situacao !== 'nao_iniciado') await obraPeloServico(antes, situacao === 'concluido' ? 'concluida' : 'em_andamento');
     closeModal('modal-servico');
     showToast('Serviço atualizado!');
     renderServicos();
@@ -2869,7 +2922,7 @@ body{background:#F6F8FC}
   <div class="modal md">
     <div class="mh"><div><div class="mt" id="md-titulo"></div><div class="md-ref" id="md-ref"></div></div><button class="mc" aria-label="Fechar" onclick="closeModal('modal-md')">×</button></div>
     <div class="fg" id="md-corpo"></div>
-    <div class="mf"><button class="fn-link" id="md-descartar" onclick="descartarMedicao()">Descartar</button><span style="flex:1"></span><button class="btn-cancel" id="md-salvar" onclick="salvarMedicaoAberta()"></button><button class="btn-save" id="md-aprovar" onclick="aprovarMedicao()">Aprovar medição</button></div>
+    <div class="mf"><button class="fn-link" id="md-descartar" onclick="descartarMedicao()">Descartar</button><span style="flex:1"></span><button class="fn-link" id="md-pdf" style="margin-right:8px" onclick="previaMedicao(this)">Prévia em PDF</button><button class="btn-cancel" id="md-salvar" onclick="salvarMedicaoAberta()"></button><button class="btn-save" id="md-aprovar" onclick="aprovarMedicao()">Aprovar medição</button></div>
   </div>
 </div>
 <!-- MODAL NOTA FISCAL -->
@@ -2899,7 +2952,7 @@ body{background:#F6F8FC}
       <div class="fgf"><label class="fl">Link da NF (opcional)</label><input id="nf-link" type="url" placeholder="https://drive.google.com/..."></div>
       <div class="fgf"><label class="fl">Observações</label><textarea id="nf-obs" placeholder="Informações adicionais..." style="min-height:60px"></textarea></div>
     </div>
-    <div class="mf"><button class="btn-cancel" onclick="closeModal('modal-nf')">Cancelar</button><button class="btn-save" onclick="salvarNF()">Salvar nota</button></div>
+    <div class="mf"><button class="fn-link" style="margin-right:auto" onclick="pdfMedicao(document.getElementById('nf-proposta-id').value,document.getElementById('nf-medicao-id').value,this)">PDF da medição</button><button class="btn-cancel" onclick="closeModal('modal-nf')">Cancelar</button><button class="btn-save" onclick="salvarNF()">Salvar nota</button></div>
   </div>
 </div>
 

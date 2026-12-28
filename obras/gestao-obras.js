@@ -410,7 +410,7 @@ function renderListaObras() {
     ${admin && legadas.length ? `<div class="migr-banner"><div><b>Cadastrar ${legadas.length === 1 ? "a obra" : "as obras"} do sistema anterior</b>
       <span>${esc(legadas.map(o => o.nome).join(", "))} ainda ${legadas.length === 1 ? "está" : "estão"} só no arquivo obras.json. Ao cadastrar, nada do mapa é apagado — você define quem acessa e libera Painel, Tarefas e RDO.</span></div>
       <button class="btn-migr" onclick="GO.migrarLegadas()">Cadastrar agora</button></div>` : ""}
-    ${obras.length ? `<div class="ob-qs">${quadro(andamento.length, andamento.length === 1 ? "obra em andamento" : "obras em andamento", "ob-and")}${quadro(iniciar.length, "a iniciar", "ob-ini-l")}${admin ? quadro(clientes.length, clientes.length === 1 ? "cliente ativo" : "clientes ativos", "ob-cli") : ""}</div>
+    ${obras.length ? `<div class="ob-qs">${quadro(andamento.filter(o => !o.demo).length, andamento.filter(o => !o.demo).length === 1 ? "obra em andamento" : "obras em andamento", "ob-and")}${quadro(iniciar.length, "a iniciar", "ob-ini-l")}${admin ? quadro(clientes.length, clientes.length === 1 ? "cliente ativo" : "clientes ativos", "ob-cli") : ""}</div>
       ${bloco("ob-and", "Em andamento", andamento, "Nenhuma obra em andamento.")}
       ${bloco("ob-ini-l", "A iniciar", iniciar, "Nenhuma obra esperando para começar.")}
       ${bloco("ob-par", "Paralisadas", paradas)}
@@ -946,6 +946,7 @@ async function renderCadastro() {
       b.update(doc(C.db, "obras", o.id), { ...d, atualizadoEm: serverTimestamp() });
       regHist(b, o.id, { alvoTipo: "obra", alvoId: o.id, acao: "editar", resumo: "Dados da obra alterados", campos: diffCampos(o, d, ["nome", "cliente", "descricao", "endereco", "responsavelUid", "situacao", "inicioPrev", "fimPrev", "pasta", "projeto", "revisao", "escopo", "foraEscopo", "obsMapa"]) });
       await b.commit();
+      if (d.situacao !== o.situacao) await window.obraMudou?.(o.id, d).catch(e => console.error("serviço", e));
       for (let i = LOTE; i < itens.length; i += LOTE) { const r = writeBatch(C.db); itens.slice(i, i + LOTE).forEach(t => gravar(r, t)); await r.commit(); }
       toast(itens.length ? `Dados salvos e ${itens.length} ${itens.length === 1 ? "prazo movido" : "prazos movidos"}` : "Dados salvos");
       renderCadastro();
@@ -2633,7 +2634,7 @@ function carregarScript(url) {
   }));
 }
 async function libXlsx() { if (!window.XLSX) await carregarScript(LIB.xlsx); return window.XLSX; }
-async function libPdf() { if (!window.jspdf) await carregarScript(LIB.jspdf); if (!window.jspdf.jsPDF.API.autoTable) await carregarScript(LIB.autotable); return window.jspdf.jsPDF; }
+export async function libPdf() { if (!window.jspdf) await carregarScript(LIB.jspdf); if (!window.jspdf.jsPDF.API.autoTable) await carregarScript(LIB.autotable); return window.jspdf.jsPDF; }
 const serialExcel = iso => { const [y, m, d] = iso.split("-").map(Number); return (Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 864e5; };
 const isoDeSerial = n => { const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 864e5); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; };
 export function parseDataPlanilha(v) {

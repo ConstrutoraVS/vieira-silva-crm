@@ -1,22 +1,10 @@
 // PDF do Relatório Diário de Obra, com a marca e o campo de assinaturas.
 // Vai para o cliente: não mostra pedido de material, problema nem entrada e saída de equipamento.
 // Recebe tudo pronto (obra, relatório e fotos) e só desenha: não lê o banco.
-const COR = { marinho: [33, 33, 79], azul: [44, 116, 221], celeste: [143, 195, 255], claro: [212, 238, 255], trilho: [60, 63, 120], linha: [221, 229, 241], gelo: [244, 247, 252], texto: [40, 48, 78], suave: [93, 100, 128], aviso: [255, 205, 120], branco: [255, 255, 255] };
+import { COR, imagem, abrirPdf } from "./pdf-base.js";
 const SEMANA = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
 const FIM = 280, ASSIN = 34;   // fim da área útil e altura das assinaturas, em mm
 
-const base64 = async url => {
-  const r = await fetch(url); if (!r.ok) throw new Error("Não foi possível carregar " + url);
-  const b = new Uint8Array(await r.arrayBuffer()); let s = "";
-  for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
-  return btoa(s);
-};
-const imagem = src => new Promise((ok, erro) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => erro(new Error("imagem")); i.src = src; });
-async function logoPng() {
-  const i = await imagem("marca/logo-escuro.svg"), c = document.createElement("canvas");
-  c.width = 842; c.height = 399; c.getContext("2d").drawImage(i, 0, 0, 842, 399);
-  return c.toDataURL("image/png");
-}
 /** Corta a foto para preencher o quadro sem deformar. */
 async function enquadrar(src, w, h) {
   const i = await imagem(src), c = document.createElement("canvas"), k = Math.min(1100 / w, Math.max(i.width / w, 1));
@@ -31,11 +19,7 @@ async function enquadrar(src, w, h) {
  * r: o RDO já normalizado · fotos: [{ src, legenda }] · fmt: formatadores do CRM
  */
 export async function montarPdfRdo({ jsPDF, obra, r, fotos = [], fmt }) {
-  const pdf = new jsPDF({ unit: "mm", format: "a4" });
-  const [texto, negrito, titulo, logo] = await Promise.all([base64("marca/pdf-texto.ttf"), base64("marca/pdf-negrito.ttf"), base64("marca/pdf-titulo.ttf"), logoPng()]);
-  for (const [arq, dados, nome, estilo] of [["t.ttf", texto, "Archivo", "normal"], ["n.ttf", negrito, "Archivo", "bold"], ["s.ttf", titulo, "Sora", "bold"]]) { pdf.addFileToVFS(arq, dados); pdf.addFont(arq, nome, estilo); }
-  const fonte = (nome, estilo, tam, cor) => { pdf.setFont(nome, estilo); pdf.setFontSize(tam); pdf.setTextColor(...cor); };
-  const quebrar = (t, w, tam, estilo = "normal", nome = "Archivo") => { pdf.setFont(nome, estilo); pdf.setFontSize(tam); return pdf.splitTextToSize(String(t), w); };
+  const { pdf, logo, fonte, quebrar } = await abrirPdf(jsPDF);
   const dia = new Date(r.data + "T12:00"), data = fmt.data(r.data), semana = SEMANA[dia.getDay()];
   const limpo = n => String(n || "").replace(/\s*\(WhatsApp\)\s*$/i, "");
 
