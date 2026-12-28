@@ -1188,6 +1188,34 @@
   }
   const abreServico=id=>`tabindex="0" onclick="abrirEditServico('${id}')" onkeydown="if(event.key==='Enter'&&event.target===this)abrirEditServico('${id}')"`;
 
+  // ---- APROVADOS POR CLIENTE ----
+  const _clAbertos=new Set();
+  window.abrirCliente=k=>{if(!_clAbertos.delete(k))_clAbertos.add(k);renderServicos();document.querySelector(`.ap-h[data-k="${CSS.escape(k)}"]`)?.focus();};
+  window.abrirTodosClientes=abrir=>{_clAbertos.clear();if(abrir)document.querySelectorAll('.ap-h').forEach(b=>_clAbertos.add(b.dataset.k));renderServicos();};
+  function totaisServicos(xs){
+    const t={n:xs.length,contrato:0,medido:0,saldo:0,vencidos:0,iniciado:0,nao_iniciado:0,concluido:0};
+    xs.forEach(x=>{t.contrato+=x.contrato;t.medido+=x.medido;t.saldo+=x.saldo;t[x.sit]++;if(x.vencido)t.vencidos++;});
+    t.pct=t.contrato?Math.min(100,Math.round(t.medido/t.contrato*100)):0;
+    return t;
+  }
+  function renderAprovadosPorCliente(lista,buscando){
+    const alvo=document.getElementById('srv-cliente'),T=totaisServicos(lista),grupos=new Map();
+    lista.forEach(x=>{const k=semAcento(x.p.cliente)||'-';if(!grupos.has(k))grupos.set(k,{k,nome:x.p.cliente||'Sem cliente',xs:[]});grupos.get(k).xs.push(x);});
+    const gs=[...grupos.values()].map(g=>({...g,t:totaisServicos(g.xs)})).sort((a,b)=>b.t.contrato-a.t.contrato||a.nome.localeCompare(b.nome,'pt-BR'));
+    document.getElementById('srv-resumo').innerHTML=`<div><b>${reais(T.contrato)}</b>contratado, ${plural(gs.length,'cliente','clientes')}</div><div><b>${reais(T.medido)}</b>medido (${T.pct}%)</div><div><b>${reais(T.saldo)}</b>falta medir</div><div class="${T.vencidos?'al':''}"><b>${T.vencidos}</b>${T.vencidos===1?'serviço':'serviços'} com prazo vencido</div>`;
+    if(!gs.length){alvo.innerHTML='<div class="empty">Nenhum serviço neste ano ou nesta busca.</div>';return;}
+    const maior=Math.max(...gs.map(g=>g.t.contrato))||1,ordem=x=>SITUACOES_SRV.findIndex(z=>z[0]===x.sit),aberto=g=>buscando||_clAbertos.has(g.k);
+    const contagem=t=>SITUACOES_SRV.filter(z=>t[z[0]]).map(z=>`<span><i style="background:${z[2]}"></i>${t[z[0]]} ${z[0]==='concluido'?(t.concluido===1?'concluído':'concluídos'):z[0]==='nao_iniciado'?(t.nao_iniciado===1?'não iniciado':'não iniciados'):'em andamento'}</span>`).join('')+(t.vencidos?`<span class="sv-v">${t.vencidos} com prazo vencido</span>`:'');
+    alvo.innerHTML=`<section class="ap-s"><div class="ap-st"><b>${plural(T.n,'serviço','serviços')}</b>${contagem({...T,vencidos:0})}</div><div class="ap-sb" aria-hidden="true">${SITUACOES_SRV.filter(z=>T[z[0]]).map(z=>`<i style="flex:${T[z[0]]};background:${z[2]}"></i>`).join('')}</div></section>
+      <section class="ap"><div class="ap-c"><span>Cliente</span><span class="ap-lg"><i class="m"></i>Medido<i class="f"></i>Falta medir</span><span>Contratado</span><span>Falta medir</span><button class="fn-link" onclick="abrirTodosClientes(${!gs.every(aberto)})" ${buscando?'hidden':''}>${gs.every(aberto)?'Fechar todos':'Abrir todos'}</button></div>${gs.map(g=>{
+        const t=g.t,on=aberto(g);
+        return `<div class="ap-g"><button class="ap-h" data-k="${escH(g.k)}" aria-expanded="${on}" onclick="abrirCliente(this.dataset.k)"><span class="ap-n"><b>${escH(g.nome)}</b><span class="ap-q">${contagem(t)}</span></span>
+          <span class="ap-b"><span class="ap-t" style="width:${Math.max(3,t.contrato/maior*100)}%"><i style="width:${t.pct}%"></i></span><em>${t.pct}% medido</em></span>
+          <span class="ap-v">${reais(t.contrato)}</span><span class="ap-v l">${t.saldo?reais(t.saldo):t.contrato?'Tudo medido':'—'}</span><span class="ap-x">${on?'▴':'▾'}</span></button>${on?`<div class="ap-l">${g.xs.sort((a,b)=>ordem(a)-ordem(b)).map(x=>{
+            const z=SITUACOES_SRV[ordem(x)],[esq,dir]=prazoServico(x);
+            return `<div class="fn-li sv-li" ${abreServico(escH(x.p.id))}><span class="fn-no">${escH(numeroDe(x.p))}</span><span class="ti">${escH(tituloDe(x.p))}</span><span class="et"><i style="background:${z[2]}"></i>${z[1]}</span><span class="${x.vencido?'sv-v':''}">${x.vencido?dir:[esq,dir].filter(Boolean).join(' · ')}</span><span class="va">${reais(x.contrato)}<small>${x.pct}% medido</small></span><span class="sv-a">${botoesServico(x)}</span></div>`;}).join('')}</div>`:''}</div>`;}).join('')}</section>`;
+  }
+
   window.renderServicos=function(){
     const board=document.getElementById('servicos-board');if(!board)return;
     const ano=anoEscolhido(),busca=semAcento(document.getElementById('srv-busca').value);
@@ -1202,18 +1230,9 @@
       b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);
       document.getElementById('srv-'+v).style.display=on?'block':'none';
     });
+    if(_srvVer==='cliente'){renderAprovadosPorCliente(lista,!!busca);return;}
     const and=lista.filter(x=>x.sit==='iniciado'),venc=and.filter(x=>x.vencido).length,soma=k=>and.reduce((a,x)=>a+x[k],0);
     document.getElementById('srv-resumo').innerHTML=`<div><b>${and.length}</b>em andamento</div><div class="${venc?'al':''}"><b>${venc}</b>com prazo vencido</div><div><b>${reais(soma('medido'))}</b>medido, de ${reais(soma('contrato'))} em andamento</div><div><b>${reais(soma('saldo'))}</b>falta medir</div>`;
-    if(_srvVer==='cliente'){
-      const grupos=new Map();
-      lista.forEach(x=>{const k=semAcento(x.p.cliente);if(!grupos.has(k))grupos.set(k,{nome:x.p.cliente||'Sem cliente',xs:[]});grupos.get(k).xs.push(x);});
-      const ordem=x=>SITUACOES_SRV.findIndex(z=>z[0]===x.sit);
-      document.getElementById('srv-cliente').innerHTML=[...grupos.values()].sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR')).map(g=>`<div class="fn-cl"><div class="fn-cl-h"><b>${escH(g.nome)}</b><span>${plural(g.xs.length,'serviço','serviços')}</span></div>${g.xs.sort((a,b)=>ordem(a)-ordem(b)).map(x=>{
-        const z=SITUACOES_SRV[ordem(x)],[esq,dir]=prazoServico(x);
-        return `<div class="fn-li sv-li" ${abreServico(escH(x.p.id))}><span class="fn-no">${escH(numeroDe(x.p))}</span><span class="ti">${escH(tituloDe(x.p))}</span><span class="et"><i style="background:${z[2]}"></i>${z[1]}</span><span class="${x.vencido?'sv-v':''}">${x.vencido?dir:[esq,dir].filter(Boolean).join(' · ')}</span><span class="va">${reais(x.contrato)}<small>${x.pct}% medido</small></span><span class="sv-a">${botoesServico(x)}</span></div>`;
-      }).join('')}</div>`).join('')||'<div class="empty">Nenhum serviço neste ano ou nesta busca.</div>';
-      return;
-    }
     board.innerHTML=['nao_iniciado','iniciado','concluido'].map(sit=>{
       const [,nome,cor]=SITUACOES_SRV.find(z=>z[0]===sit),xs=lista.filter(x=>x.sit===sit);
       return `<div class="stage"><div class="sth"><div class="stl"><span class="dot" style="background:${cor}"></span><span class="stn">${nome}</span></div><span class="stc">${xs.length}</span></div>${xs.map(x=>{
@@ -1991,7 +2010,20 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .sv-p{height:6px;border-radius:4px;background:#e6edf6;overflow:hidden;margin-top:3px}.sv-p i{display:block;height:100%;background:var(--vs-blue-light)}
 .sv-a{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}.sv-a .fn-tag{margin:0}.fn-li .sv-a{margin:0}
 .fn-li.sv-li{grid-template-columns:60px minmax(0,1.3fr) 115px minmax(0,1.2fr) 120px minmax(0,1.6fr)}.sv-li .va small{display:block;font-size:11px;font-weight:400;color:#51617a}
-@media(max-width:760px){.sv-r{grid-template-columns:1fr 1fr}.sv-r div:nth-child(3){border-left:none}.sv-b{grid-template-columns:minmax(0,1fr)}.fn-li.sv-li{grid-template-columns:1fr auto}.sv-li .sv-a{grid-column:1/-1}}
+.ap,.ap-s{background:#fff;border-radius:10px;box-shadow:0 1px 3px rgba(20,40,80,.06);margin-bottom:10px}.ap{overflow:hidden}
+.ap-s{padding:10px 16px}.ap-st,.ap-q{display:flex;flex-wrap:wrap;gap:3px 14px;font-size:12px;color:#51617a}.ap-st b{color:var(--vs-blue-dark)}
+.ap-st i,.ap-q i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+.ap-sb{display:flex;gap:2px;height:10px;margin-top:8px;border-radius:5px;overflow:hidden}
+.ap-c,.ap-h{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1.5fr) 130px 130px 84px;gap:16px;align-items:center;padding:12px 16px;width:100%}
+.ap-c{padding:8px 16px;font-size:11px;font-weight:600;color:#5b6b82;border-bottom:1px solid #e6ecf5}.ap-c>span:nth-child(n+3){text-align:right}.ap-c .fn-link{text-align:right;font-size:11px}
+.ap-lg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin:0 5px 0 0;vertical-align:-1px}.ap-lg .m,.ap-t i{background:var(--vs-blue-light)}.ap-lg .f,.ap-t{background:#c3d3ea}.ap-lg .f{margin-left:14px}
+.ap-g+.ap-g{border-top:1px solid #e6ecf5}
+.ap-h{font-family:inherit;text-align:left;background:none;border:none;cursor:pointer;color:inherit}.ap-h:hover{background:#f7faff}.ap-h:focus-visible{outline:2px solid var(--vs-blue-light);outline-offset:-2px}
+.ap-n b{display:block;font-size:14px;color:var(--vs-blue-dark);margin-bottom:3px}.ap-q{font-size:11px;gap:2px 10px}
+.ap-b{display:flex;align-items:center;gap:8px}.ap-t{display:block;height:14px;border-radius:4px;overflow:hidden;flex-shrink:1}.ap-t i{display:block;height:100%}.ap-b em{font-style:normal;font-size:11px;color:#51617a;white-space:nowrap}
+.ap-v{text-align:right;font-size:14px;font-weight:700;color:var(--vs-blue-dark)}.ap-v.l{font-weight:500;color:#41526b}.ap-x{text-align:right;color:#51617a}
+.ap-l{background:#f7faff;border-top:1px solid #e6ecf5}
+@media(max-width:760px){.ap-c>span:not(.ap-lg){display:none}.ap-c{grid-template-columns:1fr auto}.ap-h{grid-template-columns:1fr auto;gap:6px 12px}.ap-n{grid-column:1/-1}.ap-b{grid-column:1/-1}.ap-v{text-align:left}.ap-v.l{text-align:right}.ap-v.l::before{content:'Falta '}.ap-x{display:none}.sv-r{grid-template-columns:1fr 1fr}.sv-r div:nth-child(3){border-left:none}.sv-b{grid-template-columns:minmax(0,1fr)}.fn-li.sv-li{grid-template-columns:1fr auto}.sv-li .sv-a{grid-column:1/-1}}
 .srv-med-row{display:flex;align-items:center;gap:8px;background:#fafaf8;border:1px solid #e8e7e0;border-radius:7px;padding:8px 10px;margin-bottom:6px}
 .srv-med-row-info{flex:1;min-width:0}
 .srv-med-row-desc{display:block;font-size:12px;font-weight:600;color:#1a1a1a}
