@@ -83,7 +83,7 @@ export async function montarPdfRdo({ jsPDF, obra, r, fotos = [], fmt }) {
   const secao = (t, minimo) => { cabe(minimo); fonte("Sora", "bold", 11.5, COR.marinho); pdf.text(t, X, y); y += 3.4; };
   const linha = () => { pdf.setDrawColor(...COR.linha); pdf.setLineWidth(0.2); pdf.line(X, y, X + W, y); };
 
-  const atividades = (r.atividades || []).map(a => [a.descricao || "", [a.codigo && `Item ${a.codigo}`, a.qtd != null && a.qtd !== "" ? `${fmt.num(a.qtd)} ${a.unidade || ""}`.trim() + " no dia" : a.percentual != null && a.percentual !== "" ? `até ${fmt.pct(a.percentual)}` : "", a.obs].filter(Boolean).join(" · ")]);
+  const atividades = (r.atividades || []).map(a => [a.descricao || "", [a.codigo && `Item ${a.codigo}`, a.ate ? (a.ate >= 100 ? "concluído" : `até ${fmt.pct(a.ate)}`) : a.qtd != null && a.qtd !== "" ? `${fmt.num(a.qtd)} ${a.unidade || ""}`.trim() + " no dia" : a.percentual != null && a.percentual !== "" ? `até ${fmt.pct(a.percentual)}` : "", a.obs].filter(Boolean).join(" · ")]);
   secao("Atividades do dia", 18);
   if (!atividades.length) { fonte("Archivo", "normal", 10, COR.suave); pdf.text("Nenhuma atividade informada.", X, y + 3); y += 6; }
   atividades.forEach(([t, det], i) => {
