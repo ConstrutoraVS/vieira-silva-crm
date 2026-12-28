@@ -42,7 +42,7 @@
 
   const STAGES = ['Propostas Quentes','Levantamento técnico','Elab. Orçamento','Precificação','Enviados','Negociação','Fechado / Ganho','Perdido'];
   const STAGE_SHORT = ['Quentes','Levantamento','Elab. Orçamento','Precificação','Enviados','Negociação','Ganho','Perdido'];
-  const DOTS = ['#e74c3c','#F59E0B','#6366F1','#EF9F27','#10B981','#D4537E','#16a34a','#E24B4A'];
+  const DOTS = ['#F07A2B','#F59E0B','#7C86A6','#EF9F27','#2C74DD','#7A5AE0','#17975A','#C8484B'];
 
   const TIPOS_PRODUTO = ['Serviços de Construção Civil','Reforma e Acabamento','Fundação e Estrutura','Instalações Hidráulicas','Instalações Elétricas','Projetos'];
   const CORES_PRODUTO = {
@@ -764,7 +764,7 @@
     const col=x=>{if(!x.dia)return 3;const n=diasDesde(x.dia);return n>0?0:n===0?1:n>=-7?2:3;};
     board.innerHTML=[['Vencidos','#A32D2D'],['Hoje','#E09B00'],['Próximos 7 dias','#2C74DD'],['Mais adiante ou sem data','#737A94']].map(([nome,cor],i)=>{
       const ys=xs.filter(x=>col(x)===i);
-      return `<div class="stage"><div class="sth"><div class="stl"><span class="dot" style="background:${cor}"></span><span class="stn">${nome}</span></div><span class="stc">${ys.length}</span></div>${ys.map(x=>{
+      return `<div class="stage" style="--c:${cor}"><div class="sth"><div class="stl"><span class="dot" style="background:${cor}"></span><span class="stn">${nome}</span></div><span class="stc">${ys.length}</span></div>${ys.map(x=>{
         const id=x.a&&escH(x.a.id),t=TIPOS_ALERTA[x.tipo];
         return `<div class="card" style="border-left-color:${cor}" tabindex="0" onclick="${x.acao}" onkeydown="if(event.key==='Enter'&&event.target===this)this.click()">
           <div class="al-t"><span class="card-title">${escH(x.titulo)}</span>${x.auto?'<span class="al-k">Automático</span>':x.tipo==='danger'?`<span class="al-k" style="background:#fdeaea;color:#A32D2D">${t[0]}</span>`:''}</div>
@@ -971,7 +971,7 @@
     const board=document.getElementById('kanban-board');board.innerHTML='';
     ORDEM_FUNIL.forEach(si=>{
       const cards=lista.filter(p=>colunaDe(p)===si),soma=cards.reduce((a,p)=>a+valorDe(p),0);
-      const col=document.createElement('div');col.className='stage';col.dataset.stage=si;
+      const col=document.createElement('div');col.className='stage';col.style.setProperty('--c',DOTS[si]);col.dataset.stage=si;
       col.addEventListener('dragover',e=>{e.preventDefault();col.classList.add('drag-over');});
       col.addEventListener('dragleave',()=>col.classList.remove('drag-over'));
       col.addEventListener('drop',e=>{e.preventDefault();col.classList.remove('drag-over');const id=dragId||e.dataTransfer.getData('text/plain');dragId=null;if(id)soltarEm(id,si);});
@@ -1166,7 +1166,8 @@
     const abertas=ps.filter(x=>x.e<6),orc=ps.filter(x=>x.e===2),noMes=(c,m)=>ps.filter(x=>x[c]===m);
     const ganhasMes=noMes('ganho',este),env=noMes('envio',este).length,envAnt=noMes('envio',anterior).length;
     const g12=ps.filter(x=>x.e===6&&noPeriodo(x.ganho)).length,perd12=ps.filter(x=>x.e===7&&noPeriodo(x.perda)),p12=perd12.length;
-    const quadro=(t,v,s)=>`<div class="pn-q"><span>${t}</span><b>${v}</b><small>${s}</small></div>`;
+    const quadro=(t,v,s,extra='')=>`<div class="pn-q"><span>${t}</span><b>${v}</b>${extra}<small>${s}</small></div>`;
+    const dez=n=>`<div class="pn-dez" aria-hidden="true">${Array.from({length:10},(_,i)=>`<i${i<n?' class="on"':''}></i>`).join('')}</div>`;
 
     // O que pede uma ação
     const itens=[];
@@ -1204,7 +1205,7 @@
       ${quadro('Propostas em aberto',abertas.length,`${orc.length} em orçamento, ${plural(abertas.length-orc.length,'enviada','enviadas')}`)}
       ${quadro('Enviadas em '+NOMES_MES[mes-1],env,`${envAnt} em ${NOMES_MES[Number(anterior.slice(5))-1]}`)}
       ${quadro('Ganhas em '+NOMES_MES[mes-1],ganhasMes.length,ganhasMes.length?milReais(ganhasMes.reduce((a,x)=>a+x.valor,0)):'Nenhuma ainda')}
-      ${g12+p12?quadro('De cada 10 respondidas',`ganhamos ${Math.round(g12/(g12+p12)*10)}`,`${plural(g12,'ganha','ganhas')} e ${plural(p12,'perdida','perdidas')} ${periodo}`):quadro('De cada 10 respondidas','—','Sem respostas '+periodo)}
+      ${g12+p12?quadro('De cada 10 respondidas',`ganhamos ${Math.round(g12/(g12+p12)*10)}`,`${plural(g12,'ganha','ganhas')} e ${plural(p12,'perdida','perdidas')} ${periodo}`,dez(Math.round(g12/(g12+p12)*10))):quadro('De cada 10 respondidas','—','Sem respostas '+periodo)}
     </div>
     <div class="pn-g pn-2">
       <section class="pn-c"><h3>Precisa de você</h3>${acoes||'<div class="pn-vazio">Nada pendente agora.</div>'}</section>
@@ -1216,7 +1217,7 @@
       <section class="pn-c"><h3>Por que perdemos ${periodo}</h3>${p12?motivos.map(([m,n])=>barra(m,n,null,maxM)).join(''):'<div class="pn-vazio">Nenhuma proposta perdida no período.</div>'}</section>
     </div>
     <section class="pn-c"><div class="pn-h"><h3>Clientes ${periodo}</h3>${cls.length>8?`<button class="fn-link" onclick="verTodosClientes()">Ver todos os ${cls.length}</button>`:''}</div>
-      ${cls.length?`<div class="pn-tw"><table class="pn-t"><tr><th>Cliente</th><th>Enviadas</th><th>Ganhas</th><th>Perdidas</th><th>Aguardando</th><th>Valor ganho</th></tr>${cls.slice(0,8).map(c=>`<tr><td>${escH(c.nome)}</td><td>${c.t}</td><td>${c.g}</td><td>${c.p}</td><td>${c.a}</td><td>${c.v?milReais(c.v):'—'}</td></tr>`).join('')}</table></div>`:'<div class="pn-vazio">Nenhuma proposta enviada ainda.</div>'}</section>`;
+      ${cls.length?`<div class="pn-tw"><table class="pn-t"><tr><th>Cliente</th><th>Enviadas</th><th>Ganhas</th><th>Perdidas</th><th>Aguardando</th><th>Valor ganho</th></tr>${cls.slice(0,8).map(c=>`<tr><td><span class="pn-av" aria-hidden="true">${escH(c.nome.trim().charAt(0).toUpperCase())}</span>${escH(c.nome)}</td><td>${c.t}</td><td>${c.g}</td><td>${c.p}</td><td>${c.a}</td><td>${c.v?milReais(c.v):'—'}</td></tr>`).join('')}</table></div>`:'<div class="pn-vazio">Nenhuma proposta enviada ainda.</div>'}</section>`;
   }
   window.verTodosClientes=()=>{showPanel('funil',document.querySelector('.tab[onclick*="\'funil\'"]'));verFunil('cliente');};
 
@@ -1317,7 +1318,7 @@
     document.getElementById('srv-resumo').innerHTML=`<div><b>${and.length}</b>em andamento</div><div class="${venc?'al':''}"><b>${venc}</b>com prazo vencido</div><div><b>${reais(soma('medido'))}</b>medido, de ${reais(soma('contrato'))} em andamento</div><div><b>${reais(soma('saldo'))}</b>falta medir</div>`;
     board.innerHTML=['nao_iniciado','iniciado','concluido'].map(sit=>{
       const [,nome,cor]=SITUACOES_SRV.find(z=>z[0]===sit),xs=lista.filter(x=>x.sit===sit);
-      return `<div class="stage"><div class="sth"><div class="stl"><span class="dot" style="background:${cor}"></span><span class="stn">${nome}</span></div><span class="stc">${xs.length}</span></div>${xs.map(x=>{
+      return `<div class="stage" style="--c:${cor}"><div class="sth"><div class="stl"><span class="dot" style="background:${cor}"></span><span class="stn">${nome}</span></div><span class="stc">${xs.length}</span></div>${xs.map(x=>{
         const [esq,dir]=prazoServico(x),no=numeroDe(x.p),bt=botoesServico(x);
         return `<div class="card" style="border-left-color:${x.vencido?'#A32D2D':cor}" ${abreServico(escH(x.p.id))}>
           ${no?`<div class="fn-no">${escH(no)}</div>`:''}
@@ -1608,7 +1609,7 @@
     if(_nfVer==='cliente'){renderNotasPorCliente(lista,!!busca);return;}
     board.innerHTML=SITUACOES_NF.map(([sit,nome,cor])=>{
       const xs=de(sit);
-      return `<div class="stage"><div class="sth"><div class="stl"><span class="dot" style="background:${cor}"></span><span class="stn">${nome}</span></div><span class="stc">${xs.length}</span></div><div class="fn-soma">${xs.length?reais(soma(xs)):''}</div>${xs.map(x=>{
+      return `<div class="stage" style="--c:${cor}"><div class="sth"><div class="stl"><span class="dot" style="background:${cor}"></span><span class="stn">${nome}</span></div><span class="stc">${xs.length}</span></div><div class="fn-soma">${xs.length?reais(soma(xs)):''}</div>${xs.map(x=>{
         const no=[x.m.nfNumero&&(/^\s*n/i.test(x.m.nfNumero)?x.m.nfNumero:'Nota '+x.m.nfNumero),numeroDe(x.p)].filter(Boolean).join(' · '),pz=prazoNota(x),bt=botoesNota(x);
         return `<div class="card" style="border-left-color:${x.atrasada?'#A32D2D':cor}" ${abreNota(x)}>
           ${no?`<div class="fn-no">${escH(no)}</div>`:''}
@@ -2190,6 +2191,62 @@ body{font-family:Archivo,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums
 @media(max-width:760px){.pn-q b{font-size:21px}}
 .mh{border-bottom-color:#E8EEF7}.toast{background:#21214F}
 
+/* ACABAMENTO */
+body{background:#F6F8FC}
+.pn-q,.pn-c,.fn-cl,.sv-r,.go-sec,.go-kpi,.obra-card,.obra-head,.go-toolbar{border-radius:16px;box-shadow:0 1px 2px rgba(33,33,79,.05),0 8px 24px -12px rgba(33,33,79,.16);border-top:none}
+.btn-new,.btn-migr{border-radius:10px;box-shadow:0 6px 14px -6px rgba(44,116,221,.7)}
+/* entrada: metade marca, metade formulário */
+#login-screen{align-items:stretch;justify-content:flex-start;padding:0;background:#fff}
+.login-arte{flex:1 1 0;min-width:0;position:relative;overflow:hidden;background:linear-gradient(150deg,#2A2A66,#21214F 45%,#161638)}
+.login-simb{position:absolute;height:128%;top:-14%;left:50%;transform:translateX(-42%);max-width:none}
+.login-card{flex:0 0 44%;box-sizing:border-box;align-self:center;max-width:none;box-shadow:none;border-radius:0;padding:2rem max(2rem,calc((44vw - 370px)/2));overflow:visible}.login-card::before{display:none}
+.login-logo{justify-content:flex-start;margin-bottom:3rem}.login-img{width:190px}
+.login-title{font-family:Sora,Archivo,sans-serif;font-weight:800;font-size:27px;letter-spacing:-.02em;color:#21214F;text-align:left;margin-bottom:1.6rem}
+.field label{font-size:13px;font-weight:600;color:#434A68}.field input{font-size:16px;padding:13px 14px;border-radius:10px}
+.btn-login{padding:15px;font-size:16px;border-radius:10px;letter-spacing:0;margin-top:8px}
+@media(max-width:820px){#login-screen{flex-direction:column}.login-arte{flex:0 0 32vh}.login-simb{height:190%;top:-40%}.login-card{flex:none;align-self:stretch;padding:2rem 1.5rem}.login-logo{margin-bottom:1.75rem}}
+/* módulos */
+#module-hub{position:relative;overflow:hidden;padding:1.75rem 2rem;background:linear-gradient(150deg,#2A2A66,#21214F 45%,#161638)}
+#module-hub::before{content:'';position:absolute;right:-190px;top:-150px;width:860px;height:840px;background:url(marca/simbolo-escuro.svg) center/contain no-repeat;opacity:.13;pointer-events:none}
+#module-hub>*{position:relative}.hub-title{font-size:clamp(30px,3.6vw,46px);line-height:1.08;letter-spacing:-.025em;text-wrap:balance}.hub-sub{font-size:16px;margin:8px 0 2.4rem}
+.hub-card{border-radius:22px;padding:28px 26px 22px;min-height:290px;box-shadow:0 24px 50px -20px rgba(0,0,0,.55)}.hub-card::before{display:none}
+.hub-icon{width:60px;height:60px;border-radius:16px;margin-bottom:26px}.hub-icon svg{width:30px;height:30px}
+.hub-name{font-size:21px;line-height:1.2}.hub-desc{font-size:14px}.hub-go{font-size:14px}
+.hub-card[data-modulo=comercial]{background:#2C74DD}.hub-card[data-modulo=comercial] :is(.hub-name,.hub-desc,.hub-go){color:#fff}.hub-card[data-modulo=comercial] .hub-foot{border-color:rgba(255,255,255,.3)}.hub-card[data-modulo=comercial] .hub-icon{background:#fff;color:#2C74DD}
+.hub-card[data-modulo=rdo]{background:#D4EEFF}.hub-card[data-modulo=rdo] .hub-foot{border-color:rgba(33,33,79,.14)}.hub-card[data-modulo=rdo] .hub-desc{color:#434A68}.hub-card[data-modulo=rdo] .hub-go{color:#21214F}
+@media(max-width:820px){#module-hub{padding:1.25rem}.hub-card{min-height:0}.hub-icon{width:50px;height:50px;margin-bottom:16px}#module-hub::before{width:460px;height:450px;right:-150px;top:-60px}}
+/* barra do topo de ponta a ponta */
+.tp{top:0;margin:-1.25rem 0 20px;border-radius:0;padding:11px 0;box-shadow:0 0 0 100vmax #21214F;clip-path:inset(0 -100vmax)}
+.tp .tab{border-radius:99px;padding:9px 14px}.tp .tab.active{background:#D4EEFF;color:#21214F}.tp-b,.tp .user-pill{border-radius:99px}
+.tp-m img{height:42px}
+@media(max-width:820px){#obras-app .tp{margin-top:-.75rem}}
+/* títulos e filtros */
+.fn-titulo,.panel>.sec-header .sec-title,.obras-intro h2{font-size:26px;letter-spacing:-.025em}.fn-top{margin-bottom:16px}
+.fn-top :is(input,select,.btn-new,.btn-export),.fn-seg button{font-size:13px;min-height:36px;border-radius:10px}.fn-seg{border-radius:12px;background:#E6EDF8}.fn-seg button{padding:0 14px;min-height:32px}
+/* painel */
+.pn-g{gap:16px;margin-bottom:16px}.pn-q{padding:20px 22px;position:relative;overflow:hidden}.pn-c{padding:22px 24px}.pn-c h3{font-size:17px;margin-bottom:16px}
+.pn-q b{font-size:36px;line-height:1.15;letter-spacing:-.03em}.pn-q span{font-weight:600}.pn-q small{font-size:13px;margin-top:auto}
+.pn-4>.pn-q:first-child{background:#21214F}.pn-4>.pn-q:first-child :is(span,small){color:#C9DDF7;position:relative}.pn-4>.pn-q:first-child b{color:#fff;font-size:46px;line-height:1;position:relative}
+.pn-4>.pn-q:first-child::after{content:'';position:absolute;right:-34px;bottom:-46px;width:190px;height:186px;background:url(marca/simbolo-escuro.svg) center/contain no-repeat;opacity:.5}
+.pn-4>.pn-q:last-child b{font-size:24px}.pn-dez{display:flex;gap:4px;margin:2px 0 8px}.pn-dez i{flex:1;max-width:22px;height:18px;border-radius:5px;background:#E3EAF5}.pn-dez i.on{background:#2C74DD}
+.pn-b{margin-bottom:16px}.pn-b div{font-size:14px;margin-bottom:7px}.pn-b p{height:12px;border-radius:99px;background:#EDF2FA}.pn-b p i{border-radius:99px;background:#2C74DD}
+.pn-mes p{width:clamp(14px,2.6vw,32px);border-radius:7px 7px 0 0}.pn-i{padding:14px 0}.pn-i>i{width:10px;height:10px}
+.pn-i .fn-link{background:#EAF3FE;border-radius:99px;padding:7px 14px}.pn-t{font-size:14px}
+.pn-av{display:inline-flex;width:30px;height:30px;border-radius:10px;background:#D4EEFF;color:#21214F;font-weight:700;font-size:13px;align-items:center;justify-content:center;margin-right:11px}
+/* colunas e cartões */
+.stage{background:#EDF2FA;border-radius:16px;padding:12px;border-top:4px solid var(--c,#2C74DD)}
+.sth{font-size:14px;font-weight:700;text-transform:none;letter-spacing:0;color:#21214F;margin-bottom:6px}.sth .dot{display:none}.stc{background:#fff;color:#21214F;font-size:12px;padding:3px 10px}
+.fn-soma{font-size:12px;margin:-2px 0 10px}
+.stage .card,.card{border:none;border-radius:12px;box-shadow:0 1px 2px rgba(33,33,79,.08);padding:12px 13px}.stage .card{margin-bottom:9px}.stage .card:hover{box-shadow:0 10px 22px -10px rgba(33,33,79,.35);transform:translateY(-2px)}
+.stage .card .card-title{font-size:14px;line-height:1.25;margin:2px 0 3px}.stage .card .card-client{font-size:12px}.stage .card .card-value{font-family:Sora,Archivo,sans-serif;font-size:15px;letter-spacing:-.02em;margin:7px 0 2px}.fn-no,.fn-envio{font-size:12px}
+.fn-resp{gap:7px;margin-top:10px}.fn-resp button{font-size:12px;padding:7px 4px;border-radius:9px}.fn-g{background:#E2F4EA;color:#12683E}
+.sv-r{margin-bottom:16px}.sv-r b{font-size:24px;letter-spacing:-.025em}
+/* obra */
+#obra-tabs{border:none;margin-bottom:16px;background:#E6EDF8;border-radius:14px;padding:4px;width:fit-content;max-width:100%}#obra-tabs .tab{border-radius:11px;padding:9px 18px}#obra-tabs .tab:hover{background:rgba(255,255,255,.6)}#obra-tabs .tab.active{background:#fff;color:#21214F;box-shadow:0 1px 4px rgba(33,33,79,.16)}
+.obra-head{background:none;box-shadow:none;padding-left:0;padding-right:0}.obra-titulo{font-size:24px;letter-spacing:-.025em}
+@media(prefers-reduced-motion:reduce){.stage .card:hover,.hub-card:hover{transform:none}}
+@media(max-width:760px){.pn-q{padding:16px}.pn-q b{font-size:28px}.pn-4>.pn-q:first-child b{font-size:38px}.pn-4>.pn-q:first-child::after{width:104px;height:102px;right:-26px;bottom:-22px;opacity:.28}.pn-4>.pn-q:last-child b{font-size:18px}.pn-c{padding:18px 16px}}
+
 /* EMPTY */
 .empty{text-align:center;padding:2rem;color:#737A94;font-size:13px}
 .empty.slim{padding:.75rem;font-size:12px}
@@ -2199,11 +2256,12 @@ body{font-family:Archivo,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums
 
 <!-- LOGIN -->
 <div id="login-screen">
+  <div class="login-arte" aria-hidden="true"><img class="login-simb" src="marca/simbolo-escuro.svg" alt=""></div>
   <div class="login-card">
     <div class="login-logo">
       <img src="marca/logo-claro.svg" alt="Vieira &amp; Silva" class="login-img">
     </div>
-    <div class="login-title" style="margin-top:4px">Sistema de Gestão</div>
+    <div class="login-title">Entrar no sistema</div>
     <div class="field"><label>E-mail</label><input id="l-user" type="email" placeholder="seu@email.com.br" autocomplete="username"></div>
     <div class="field"><label>Senha</label><input id="l-pass" type="password" placeholder="••••••••" autocomplete="current-password"></div>
     <button class="btn-login" onclick="doLogin()">Entrar</button>
@@ -2222,29 +2280,29 @@ body{font-family:Archivo,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums
   </div>
 
   <div class="hub-main">
-    <div class="hub-kicker">Sistema de Gestão</div>
+    
     <div class="hub-title">Em qual módulo você quer entrar?</div>
-    <div class="hub-sub">Escolha a área de trabalho. Você pode voltar a esta tela a qualquer momento pelo botão “Módulos”.</div>
+    <div class="hub-sub">Para voltar aqui depois, use o botão “Módulos”.</div>
 
     <div class="hub-grid">
       <button class="hub-card" data-modulo="comercial" onclick="abrirModulo('comercial')">
         <div class="hub-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></div>
         <div class="hub-name">Gestão Comercial</div>
-        <div class="hub-desc">Funil de propostas, clientes e compradores, serviços contratados, medições, notas fiscais, alertas e agenda de follow-ups.</div>
+        <div class="hub-desc">Propostas, serviços aprovados, medições, notas fiscais, alertas e clientes.</div>
         <div class="hub-foot"><span class="hub-status on">● Disponível</span><span class="hub-go">Entrar →</span></div>
       </button>
 
       <button class="hub-card" data-modulo="rdo" onclick="abrirModulo('rdo')">
         <div class="hub-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h5"/></svg></div>
         <div class="hub-name">RDO</div>
-        <div class="hub-desc">Relatório Diário de Obra — clima, efetivo, equipamentos, atividades executadas, ocorrências e fotos do dia, com aprovação do gestor.</div>
+        <div class="hub-desc">Relatório diário da obra: clima, efetivo, atividades e fotos do dia, com aprovação do gestor.</div>
         <div class="hub-foot"><span class="hub-status on">● Disponível</span><span class="hub-go">Entrar →</span></div>
       </button>
 
       <button class="hub-card" data-modulo="acompanhamento" onclick="abrirModulo('acompanhamento')">
         <div class="hub-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6M9 10h.01M15 10h.01"/></svg></div>
         <div class="hub-name">Gestão e Acompanhamento de Obras</div>
-        <div class="hub-desc">Cadastro das obras e equipes, etapas e tarefas (EAP), produção, painel de avanço e mapa de andamento por ambiente.</div>
+        <div class="hub-desc">Cadastro das obras, etapas e tarefas, produção, avanço e mapa por ambiente.</div>
         <div class="hub-foot"><span class="hub-status soon">Em desenvolvimento</span><span class="hub-go">Entrar →</span></div>
       </button>
     </div>

@@ -1832,8 +1832,8 @@ function renderPainel() {
     <div class="go-kpi go-kpi-alerta"><span>Atrasadas</span><b>${c.atrasadas}</b></div>
   </div>
   <div class="go-cols">
-    <section class="go-sec go-indic"><div class="go-indic-v">${fmtPct(c.pctConcluidas)}</div><div><b>Tarefas concluídas</b><div class="go-dica">${c.concluida} de ${c.total} tarefas com 100%. Conta quantidade de tarefas, não o tamanho delas.</div></div></section>
-    <section class="go-sec go-indic"><div class="go-indic-v ${c.ponderado == null ? "go-indic-simples" : ""}">${fmtPct(crit.valor)}</div><div><b>${crit.rotulo}</b><div class="go-dica">${esc(crit.criterio)}</div></div></section>
+    <section class="go-sec go-indic"><div class="go-indic-v" style="--p:${Number(c.pctConcluidas) || 0}">${fmtPct(c.pctConcluidas)}</div><div><b>Tarefas concluídas</b><div class="go-dica">${c.concluida} de ${c.total} tarefas com 100%. Conta quantidade de tarefas, não o tamanho delas.</div></div></section>
+    <section class="go-sec go-indic"><div class="go-indic-v ${c.ponderado == null ? "go-indic-simples" : ""}" style="--p:${Number(crit.valor) || 0}">${fmtPct(crit.valor)}</div><div><b>${crit.rotulo}</b><div class="go-dica">${esc(crit.criterio)}</div></div></section>
   </div>
   ${c.semPrevisto ? `<div class="go-alerta-box">⚠️ ${c.semPrevisto} tarefa(s) por produção sem quantidade prevista — o avanço delas não pode ser calculado e entra como 0%.</div>` : ""}
   <section class="go-sec"><h3>Evolução da execução</h3><div id="pn-graf"><div class="go-muted">Carregando…</div></div>
@@ -2531,8 +2531,8 @@ function injetarCss() {
 .go-box{border:1px solid #E3E8F0;border-radius:10px;padding:10px 12px;background:#F6F9FE}
 .go-box-t{font-size:12px;font-weight:800;color:var(--vs-blue);text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px;cursor:default}
 details.go-box summary{cursor:pointer}
-.go-sec{background:#fff;border-radius:12px;padding:14px 16px;box-shadow:0 1px 4px rgba(0,0,0,.08);margin-bottom:12px;min-width:0}
-.go-sec h3{font-size:13.5px;font-weight:800;color:var(--vs-dark);margin-bottom:10px}
+.go-sec{background:#fff;border-radius:16px;padding:20px 22px;box-shadow:0 1px 2px rgba(33,33,79,.05),0 8px 24px -12px rgba(33,33,79,.16);margin-bottom:12px;min-width:0}
+.go-sec h3{font-size:16px;font-weight:700;color:var(--vs-dark);margin-bottom:10px}
 .go-sec .fg input,.go-sec input,.go-sec select,.go-sec textarea,.go-toolbar input,.go-toolbar select{font-family:inherit;font-size:13px;border-radius:8px;border:1px solid #D5E0F0;padding:7px 9px;background:#fff;color:#21214F;outline:none;width:100%}
 .go-sec textarea{min-height:64px;resize:vertical}
 .go-sec input:disabled,.go-sec select:disabled,.go-sec textarea:disabled,.go-fg input:disabled,.go-fg select:disabled,.go-fg textarea:disabled{background:#F4F6F9;color:#535A77}
@@ -2586,11 +2586,11 @@ details.go-box summary{cursor:pointer}
 .go-sub{font-size:11px;font-weight:800;color:#5D6480;text-transform:uppercase;margin:8px 0 4px}
 .go-lanc{display:flex;flex-direction:column;gap:4px;font-size:12px}.go-lanc>div{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .go-kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:12px}
-.go-kpi{background:#fff;border-radius:12px;padding:12px 14px;box-shadow:0 1px 4px rgba(0,0,0,.08);border-top:3px solid var(--vs-blue-cyan)}
-.go-kpi span{display:block;font-size:11.5px;color:#5D6480;font-weight:600}.go-kpi b{font-size:26px;font-weight:800;color:var(--vs-dark);font-variant-numeric:tabular-nums}
-.go-kpi-alerta{border-top-color:var(--vs-red)}
+.go-kpi{background:#fff;border-radius:16px;padding:18px 20px;box-shadow:0 1px 2px rgba(33,33,79,.05),0 8px 24px -12px rgba(33,33,79,.16)}.go-kpi:first-child{background:#21214F}.go-kpi:first-child :is(span,b){color:#fff}
+.go-kpi span{display:block;font-size:11.5px;color:#5D6480;font-weight:600}.go-kpi b{font-size:34px;letter-spacing:-.03em;font-weight:800;color:var(--vs-dark);font-variant-numeric:tabular-nums}
+.go-kpi-alerta b{color:var(--vs-red)}
 .go-indic{display:flex;gap:14px;align-items:center}
-.go-indic-v{font-size:30px;font-weight:800;color:var(--vs-blue);min-width:112px;text-align:center;font-variant-numeric:tabular-nums}
+.go-indic-v{font-size:21px;font-weight:800;color:var(--vs-dark);width:104px;height:104px;flex:none;display:grid;place-items:center;border-radius:50%;background:radial-gradient(closest-side,#fff 76%,transparent 77%),conic-gradient(var(--vs-blue) calc(var(--p,0)*1%),#E3EAF5 0);font-variant-numeric:tabular-nums}
 .go-indic-simples{color:#5D6480}
 .go-etapa{padding:7px 4px;border-bottom:1px solid #F0F2F6;cursor:pointer}.go-etapa:hover{background:#F7FAFF}
 .go-etapa-t{font-size:12.5px}.go-etapa-b{display:flex;align-items:center;gap:8px;margin:3px 0}
