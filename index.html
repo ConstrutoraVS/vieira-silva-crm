@@ -121,8 +121,7 @@
   const MODULOS = {
     comercial:      { pronto: true,  tela: 'main-app',  perfis: ['admin','operador'] },
     rdo:            { pronto: true,  tela: 'obras-app', perfis: ['admin','operador','visualizador'] },
-    // emBreve: aparece como "Em desenvolvimento"; só o admin entra pelo card (o RDO usa as mesmas telas de obra)
-    acompanhamento: { pronto: true,  emBreve: true, tela: 'obras-app', perfis: ['admin','operador','visualizador'] }
+    acompanhamento: { pronto: true,  tela: 'obras-app', perfis: ['admin','operador','visualizador'] }
   };
   const podeEntrar = m => m && m.pronto && (!m.perfis || m.perfis.includes(currentUserRole));
 
@@ -136,7 +135,7 @@
       hub.style.display='none';
       document.getElementById(MODULOS[alvo].tela).style.display='block';
       if (alvo === 'acompanhamento') window.rotearObras(partes.slice(1));
-      else if (alvo === 'rdo') window.rotearObras([], 'rdo');
+      else if (alvo === 'rdo') window.rotearObras(partes.slice(1), 'rdo');
     } else {
       hub.style.display='flex';
       atualizarCardsHub();
@@ -2213,7 +2212,7 @@ body{background:#F6F8FC}
 .hub-icon{width:60px;height:60px;border-radius:16px;margin-bottom:26px}.hub-icon svg{width:30px;height:30px}
 .hub-name{font-size:21px;line-height:1.2}.hub-desc{font-size:14px}.hub-go{font-size:14px}
 .hub-card[data-modulo=comercial]{background:#2C74DD}.hub-card[data-modulo=comercial] :is(.hub-name,.hub-desc,.hub-go){color:#fff}.hub-card[data-modulo=comercial] .hub-foot{border-color:rgba(255,255,255,.3)}.hub-card[data-modulo=comercial] .hub-icon{background:#fff;color:#2C74DD}
-.hub-card[data-modulo=rdo]{background:#D4EEFF}.hub-card[data-modulo=rdo] .hub-foot{border-color:rgba(33,33,79,.14)}.hub-card[data-modulo=rdo] .hub-desc{color:#434A68}.hub-card[data-modulo=rdo] .hub-go{color:#21214F}
+.hub-card[data-modulo=acompanhamento]{background:#D4EEFF}.hub-card[data-modulo=acompanhamento] .hub-foot{border-color:rgba(33,33,79,.14)}.hub-card[data-modulo=acompanhamento] .hub-desc{color:#434A68}.hub-card[data-modulo=acompanhamento] .hub-go{color:#21214F}
 @media(max-width:820px){#module-hub{padding:1.25rem}.hub-card{min-height:0}.hub-icon{width:50px;height:50px;margin-bottom:16px}#module-hub::before{width:460px;height:450px;right:-150px;top:-60px}}
 /* barra do topo de ponta a ponta */
 .tp{top:0;margin:-1.25rem 0 20px;border-radius:0;padding:11px 0;box-shadow:0 0 0 100vmax #21214F;clip-path:inset(0 -100vmax)}
@@ -2292,18 +2291,18 @@ body{background:#F6F8FC}
         <div class="hub-foot"><span class="hub-status on">● Disponível</span><span class="hub-go">Entrar →</span></div>
       </button>
 
+      <button class="hub-card" data-modulo="acompanhamento" onclick="abrirModulo('acompanhamento')">
+        <div class="hub-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6M9 10h.01M15 10h.01"/></svg></div>
+        <div class="hub-name">Gestão de Obras</div>
+        <div class="hub-desc">Obras em andamento e a iniciar, clientes ativos, tarefas, prazos e avanço.</div>
+        <div class="hub-foot"><span class="hub-status on">● Disponível</span><span class="hub-go">Entrar →</span></div>
+      </button>
+
       <button class="hub-card" data-modulo="rdo" onclick="abrirModulo('rdo')">
         <div class="hub-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h5"/></svg></div>
         <div class="hub-name">RDO</div>
         <div class="hub-desc">Relatório diário da obra: clima, efetivo, atividades e fotos do dia, com aprovação do gestor.</div>
         <div class="hub-foot"><span class="hub-status on">● Disponível</span><span class="hub-go">Entrar →</span></div>
-      </button>
-
-      <button class="hub-card" data-modulo="acompanhamento" onclick="abrirModulo('acompanhamento')">
-        <div class="hub-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6M9 10h.01M15 10h.01"/></svg></div>
-        <div class="hub-name">Gestão e Acompanhamento de Obras</div>
-        <div class="hub-desc">Cadastro das obras, etapas e tarefas, produção, avanço e mapa por ambiente.</div>
-        <div class="hub-foot"><span class="hub-status soon">Em desenvolvimento</span><span class="hub-go">Entrar →</span></div>
       </button>
     </div>
   </div>

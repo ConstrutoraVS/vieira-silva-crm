@@ -195,7 +195,7 @@ export const capacidades = papel => ({
 // ---------------------------------------------------------------------
 let C = null;                 // contexto vindo do index.html
 const S = {
-  obras: [], guardadas: [], obrasJson: [], usuarios: [], unsubObras: null, unsubUsuarios: null,
+  obras: [], guardadas: [], clientes: null, obrasJson: [], usuarios: [], unsubObras: null, unsubUsuarios: null,
   obraId: null, unsubItens: null, unsubRdos: null, itens: [], itensProntos: false, rdos: [], modelo: null,
   aba: null, rota: [], sub: [], modoHub: null,
   ui: { busca: "", situacao: "", resp: "", etapa: "", prazo: "", soEtapas: false, ocultarConcluidas: false, abertos: new Set(), limite: 600, inicializado: null },
@@ -275,13 +275,15 @@ function rerender() { if (S.rota) desenhar(); }
 
 /** partes = segmentos depois de #acompanhamento (ou #rdo). */
 async function rotear(partes, modo) {
+  // o RDO mora só no módulo RDO; endereço antigo leva para lá
+  if (!modo && partes[1] === "rdo") { location.replace("#rdo/" + partes.join("/")); return; }
   S.modoHub = modo || null;
   await assinarGeral();
   const [obraId, aba, ...resto] = partes;
   S.rota = partes;
   if (obraId && obraId !== S.obraId) abrirObra(obraId);
   if (!obraId) fecharObra();
-  S.aba = aba === "cronograma" ? "tarefas" : (aba || (modo === "rdo" ? "rdo" : "painel"));
+  S.aba = modo === "rdo" ? "rdo" : aba === "cronograma" ? "tarefas" : (aba || "painel");
   S.sub = resto;
   desenhar();
 }
@@ -317,12 +319,16 @@ function desenharErro(e) {
   if (c) c.innerHTML = `<div class="obra-vazio"><div class="obra-vazio-ic">⚠️</div><h3>Não foi possível ler os dados da obra</h3><p>Motivo: ${esc(e && (e.code || e.message) || e)}. Se for “permission-denied”, confira se você é membro da obra e se as regras do Firestore foram publicadas.</p></div>`;
 }
 
+const raizHub = () => S.modoHub === "rdo" ? "#rdo" : "#acompanhamento";
 function desenhar() {
+  const rdo = S.modoHub === "rdo";
+  document.querySelector("#obras-app .tp-m span").textContent = rdo ? "RDO" : "Gestão de Obras";
+  document.querySelector("#obras-app .obra-voltar").setAttribute("href", raizHub());
   const lista = $("obras-lista"), det = $("obra-detalhe");
   const o = obraAtual();
   if (!S.obraId || !o) {
     det.style.display = "none"; lista.style.display = "block";
-    if (S.obraId && !o) { lista.innerHTML = `<div class="obra-vazio"><h3>Obra não encontrada ou sem acesso</h3><p><a href="#acompanhamento">Voltar para a lista de obras</a></p></div>`; return; }
+    if (S.obraId && !o) { lista.innerHTML = `<div class="obra-vazio"><h3>Obra não encontrada ou sem acesso</h3><p><a href="${raizHub()}">Voltar para a lista de obras</a></p></div>`; return; }
     renderListaObras();
     return;
   }
@@ -331,15 +337,17 @@ function desenhar() {
   $("obra-titulo").innerHTML = `${esc(o.nome)} ${o.demo ? '<span class="go-demo">DEMONSTRAÇÃO · dados fictícios</span>' : ""}`;
   $("obra-sub").innerHTML = [o.endereco && esc(o.endereco), `<span class="go-sit s-${o.situacao}">${esc(SITUACOES_OBRA[o.situacao] || "")}</span>`,
     p && `<span class="go-papel">Seu papel: ${esc(PAPEIS[p])}</span>`].filter(Boolean).join(" · ");
-  const base = "#acompanhamento/" + encodeURIComponent(o.id);
+  const base = raizHub() + "/" + encodeURIComponent(o.id);
   const blocos = (o.blocos || []).filter(b => b.pagina);
   const abas = o.legado
     ? [["mapa", "Mapa de andamento"]]
-    : [["painel", "Painel"], ["tarefas", "Tarefas (EAP)"], ["rdo", "RDO"], ["mapa", "Mapa"], ...(pode().admin ? [["cadastro", "Cadastro e acesso"]] : [])];
-  if (o.legado && S.aba !== "mapa") S.aba = "mapa";
+    : [["painel", "Painel"], ["tarefas", "Tarefas (EAP)"], ["mapa", "Mapa"], ...(pode().admin ? [["cadastro", "Cadastro e acesso"]] : [])];
+  if (o.legado && !rdo && S.aba !== "mapa") S.aba = "mapa";
+  $("obra-tabs").style.display = rdo ? "none" : "";
   $("obra-tabs").innerHTML = abas.map(([k, t]) => `<a class="tab ${S.aba === k ? "active" : ""}" href="${base}/${k}${k === "mapa" && blocos[0] ? "/" + (S.sub[0] && S.aba === "mapa" ? S.sub[0] : blocos[0].id) : ""}">${t}</a>`).join("");
   const corpo = $("obra-corpo");
   if (S.aba !== "mapa") corpo.dataset.mapa = "";
+  if (rdo && o.legado) { corpo.innerHTML = `<div class="obra-vazio"><h3>Esta obra ainda não tem RDO</h3><p>Primeiro ela precisa ser cadastrada em Gestão de Obras.</p></div>`; return; }
   if (S.aba === "mapa") return renderMapa(o, S.sub[0]);
   if (S.aba === "cadastro") return pode().admin ? renderCadastro() : (corpo.innerHTML = `<div class="obra-vazio"><h3>Somente administradores</h3></div>`);
   if (!S.itensProntos) { corpo.innerHTML = `<div class="go-carregando">Carregando…</div>`; return; }
@@ -353,38 +361,73 @@ function desenhar() {
 // ---------------------------------------------------------------------
 // Lista de obras
 // ---------------------------------------------------------------------
+/** Nome do cliente da obra: o informado no cadastro ou o que veio do orçamento. */
+const clienteDaObra = o => String(o.cliente || (o.origemOrcamento && o.origemOrcamento.cliente) || "").trim();
+/** Clientes com obra que ainda não terminou. Puro — testado separadamente. */
+export function clientesAtivos(obras) {
+  const chave = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+  const m = new Map(), sem = [];
+  for (const o of obras) {
+    if (o.demo || o.situacao === "concluida") continue;
+    const nome = clienteDaObra(o);
+    if (!nome) { sem.push(o); continue; }
+    const k = chave(nome);
+    if (!m.has(k)) m.set(k, { nome, obras: [] });
+    m.get(k).obras.push(o);
+  }
+  return { clientes: [...m.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")), sem };
+}
 function renderListaObras() {
-  const el = $("obras-lista");
+  const el = $("obras-lista"), rdo = S.modoHub === "rdo";
   const admin = C.perfil() === "admin";
+  const obras = rdo ? S.obras.filter(o => !o.legado) : S.obras;
   const legadas = S.obras.filter(o => o.legado);
-  const titulo = S.modoHub === "rdo" ? "Relatório Diário de Obra" : "Obras";
-  const sub = S.modoHub === "rdo" ? "Escolha a obra para registrar ou aprovar o RDO." : "Escolha a obra para ver o painel, as tarefas, os RDOs e o mapa.";
+  const de = s => obras.filter(o => o.situacao === s);
+  const andamento = de("em_andamento"), iniciar = de("nao_iniciada").sort((a, b) => String(a.inicioPrev || "9").localeCompare(String(b.inicioPrev || "9"))), paradas = de("paralisada"), prontas = de("concluida");
+  const grade = l => `<div class="obras-grid">${l.map(cardObra).join("")}</div>`;
+  const bloco = (id, t, l, vazio = "") => l.length || vazio ? `<section class="ob-sec" id="${id}"><h3>${t} <span>${l.length}</span></h3>${l.length ? grade(l) : `<p class="ob-nada">${vazio}</p>`}</section>` : "";
+  const recolhido = (t, l) => l.length ? `<details class="go-mais ob-sec"><summary>${t} <span>${l.length}</span></summary>${grade(l)}</details>` : "";
+  const vazio = `<div class="obra-vazio"><div class="obra-vazio-ic">🏗️</div><h3>Nenhuma obra ${admin ? "cadastrada" : "liberada para você"}</h3><p>${admin ? "Cadastre a primeira em Gestão de Obras." : "Peça a um administrador para incluir seu usuário na equipe da obra."}</p></div>`;
+  if (rdo) {
+    el.innerHTML = `<div class="obras-intro go-intro"><div><h2>Relatório diário de obra</h2><p>Escolha a obra para registrar ou aprovar o RDO.</p></div>
+      ${admin ? `<div class="go-acoes"><button class="btn-export" onclick="GO.roboWhatsapp()">Robô do WhatsApp</button></div>` : ""}</div>
+      ${obras.length ? grade([...andamento, ...iniciar, ...paradas]) + recolhido("Concluídas", prontas) : vazio}`;
+    return;
+  }
+  const { clientes, sem } = clientesAtivos(obras);
+  const quadro = (n, t, id) => `<button class="ob-q" onclick="document.getElementById('${id}').scrollIntoView({behavior:'smooth',block:'start'})"><b>${n}</b><span>${t}</span></button>`;
   el.innerHTML = `
-    <div class="obras-intro go-intro"><div><h2>${titulo}</h2><p>${sub}</p></div>
-      ${admin ? `<div class="go-acoes">${S.modoHub === "rdo" ? `<button class="btn-export" onclick="GO.roboWhatsapp()">🤖 Robô do WhatsApp</button>` : ""}<button class="btn-export" onclick="GO.criarDemo()">🧪 Criar obra de demonstração</button><button class="btn-new" onclick="GO.novaObra()">+ Nova obra</button></div>` : ""}
+    <div class="obras-intro go-intro"><div><h2>Gestão de Obras</h2></div>
+      ${admin ? `<div class="go-acoes"><button class="btn-export" onclick="GO.criarDemo()">Criar obra de demonstração</button><button class="btn-new" onclick="GO.novaObra()">+ Nova obra</button></div>` : ""}
     </div>
     ${admin && legadas.length ? `<div class="migr-banner"><div><b>Cadastrar ${legadas.length === 1 ? "a obra" : "as obras"} do sistema anterior</b>
       <span>${esc(legadas.map(o => o.nome).join(", "))} ainda ${legadas.length === 1 ? "está" : "estão"} só no arquivo obras.json. Ao cadastrar, nada do mapa é apagado — você define quem acessa e libera Painel, Tarefas e RDO.</span></div>
       <button class="btn-migr" onclick="GO.migrarLegadas()">Cadastrar agora</button></div>` : ""}
-    ${S.obras.length ? `<div class="obras-grid">${S.obras.map(cardObra).join("")}</div>`
-      : `<div class="obra-vazio"><div class="obra-vazio-ic">🏗️</div><h3>Nenhuma obra liberada para você</h3><p>Peça a um administrador para incluir seu usuário na equipe da obra.</p></div>`}
-    ${admin && S.guardadas.length && S.modoHub !== "rdo" ? `<details class="go-mais go-guard"><summary>Fora da lista <span>${S.guardadas.length}</span></summary>${S.guardadas.map(o => `<div class="go-membro"><div><b>${esc(o.nome)}</b><span>${o.origemOrcamento && o.origemOrcamento.proposta ? `Orçamento ${esc(o.origemOrcamento.proposta)} · ` : ""}o cadastro está guardado</span></div><button class="btn-export" onclick="GO.trazerObra('${esc(o.id)}')">Trazer de volta</button></div>`).join("")}</details>` : ""}`;
+    ${obras.length ? `<div class="ob-qs">${quadro(andamento.length, andamento.length === 1 ? "obra em andamento" : "obras em andamento", "ob-and")}${quadro(iniciar.length, "a iniciar", "ob-ini-l")}${admin ? quadro(clientes.length, clientes.length === 1 ? "cliente ativo" : "clientes ativos", "ob-cli") : ""}</div>
+      ${bloco("ob-and", "Em andamento", andamento, "Nenhuma obra em andamento.")}
+      ${bloco("ob-ini-l", "A iniciar", iniciar, "Nenhuma obra esperando para começar.")}
+      ${bloco("ob-par", "Paralisadas", paradas)}
+      ${admin ? `<section class="ob-sec" id="ob-cli"><h3>Clientes ativos <span>${clientes.length}</span></h3>
+        ${clientes.length ? `<div class="obras-grid">${clientes.map(c => `<div class="ob-cl"><div class="ob-cl-n"><i aria-hidden="true">${esc(c.nome.charAt(0).toUpperCase())}</i><b>${esc(c.nome)}</b></div>${c.obras.map(o => `<a href="#acompanhamento/${encodeURIComponent(o.id)}"><span>${esc(o.nome)}</span><span class="go-sit s-${o.situacao}">${esc(SITUACOES_OBRA[o.situacao] || "")}</span></a>`).join("")}</div>`).join("")}</div>` : sem.length ? "" : `<p class="ob-nada">Nenhum cliente com obra aberta.</p>`}
+        ${sem.length ? `<p class="ob-nada">Falta informar o cliente de ${sem.map(o => o.legado ? esc(o.nome) : `<a href="#acompanhamento/${encodeURIComponent(o.id)}/cadastro">${esc(o.nome)}</a>`).join(", ")}.</p>` : ""}</section>` : ""}
+      ${recolhido("Concluídas", prontas)}` : vazio}
+    ${admin && S.guardadas.length ? `<details class="go-mais go-guard"><summary>Fora da lista <span>${S.guardadas.length}</span></summary>${S.guardadas.map(o => `<div class="go-membro"><div><b>${esc(o.nome)}</b><span>${o.origemOrcamento && o.origemOrcamento.proposta ? `Orçamento ${esc(o.origemOrcamento.proposta)} · ` : ""}o cadastro está guardado</span></div><button class="btn-export" onclick="GO.trazerObra('${esc(o.id)}')">Trazer de volta</button></div>`).join("")}</details>` : ""}`;
 }
 function cardObra(o) {
-  const destino = S.modoHub === "rdo" && !o.legado ? "/rdo" : "";
-  const p = papelNaObra(o, uid(), C.perfil());
-  return `<a class="obra-card ${o.demo ? "go-card-demo" : ""}" href="#acompanhamento/${encodeURIComponent(o.id)}${destino}">
+  const p = papelNaObra(o, uid(), C.perfil()), cli = C.perfil() === "admin" ? clienteDaObra(o) : "";
+  return `<a class="obra-card ${o.demo ? "go-card-demo" : ""}" href="${raizHub()}/${encodeURIComponent(o.id)}">
     <div class="obra-card-top">${o.demo ? '<span class="go-demo">DEMO</span>' : ""}<span class="go-sit s-${o.situacao}">${esc(SITUACOES_OBRA[o.situacao] || "")}</span></div>
     <div class="obra-nome">${esc(o.nome)}</div>
     <div class="obra-end">${esc(o.endereco || "")}</div>
     <dl class="obra-meta">
+      ${cli ? `<dt>Cliente</dt><dd>${esc(cli)}</dd>` : ""}
       <dt>Responsável</dt><dd>${esc(o.responsavelNome || nomeUsuario(o.responsavelUid) || "—")}</dd>
       <dt>Previsto</dt><dd>${o.inicioPrev || o.fimPrev ? `${fmtData(o.inicioPrev)} a ${fmtData(o.fimPrev)}` : "—"}</dd>
       ${o.origemOrcamento && o.origemOrcamento.proposta ? `<dt>Orçamento</dt><dd>${esc(o.origemOrcamento.proposta)}</dd>` : ""}
       ${C.perfil() === "admin" ? "" : `<dt>Seu papel</dt><dd>${esc(PAPEIS[p] || "—")}</dd>`}
       ${o.legado ? `<dt>Situação</dt><dd><span class="obra-sub">Somente mapa — aguardando cadastro</span></dd>` : ""}
     </dl>
-    <div class="obra-go">Abrir obra →</div>
+    <div class="obra-go">${S.modoHub === "rdo" ? "Abrir RDOs" : "Abrir obra"} →</div>
   </a>`;
 }
 
@@ -454,7 +497,7 @@ function diffCampos(antes, depois, campos) {
 }
 const NOMES_CAMPO = { codigo: "Código", descricao: "Descrição", paiId: "Vínculo", responsavelUid: "Responsável", inicioPrev: "Início previsto", fimPrev: "Término previsto",
   inicioReal: "Início real", fimReal: "Término real", modo: "Modo", percentual: "Percentual", qtdPrevista: "Qtd. prevista", unidade: "Unidade", qtdExecutada: "Qtd. executada",
-  peso: "Peso", observacoes: "Observações", anexos: "Anexos", nome: "Nome", endereco: "Endereço", situacao: "Situação", membros: "Equipe", status: "Situação do RDO", avanco: "Avanço (%)" };
+  peso: "Peso", observacoes: "Observações", anexos: "Anexos", nome: "Nome", cliente: "Cliente", endereco: "Endereço", situacao: "Situação", membros: "Equipe", status: "Situação do RDO", avanco: "Avanço (%)" };
 function fmtValorHist(k, v) {
   if (v == null || v === "") return "—";
   if (/inicio|fim/i.test(k) && /^\d{4}-\d\d-\d\d$/.test(v)) return fmtData(v);
@@ -573,6 +616,7 @@ function formObraHtml(o = {}) {
   const pastaPadrao = o.pasta || (o.nome ? "CRM PROJETOS/" + o.nome : "CRM PROJETOS/");
   return `<div class="go-grid2">
     <div class="fgf go-span2"><label class="fl">Nome da obra *</label><input id="ob-nome" value="${esc(o.nome || "")}" maxlength="120"></div>
+    <div class="fgf go-span2"><label class="fl">Cliente</label><input id="ob-cliente" list="ob-clientes" value="${esc(clienteDaObra(o))}" autocomplete="off" placeholder="Escolha ou digite"><datalist id="ob-clientes">${(S.clientes || []).map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>
     <div class="fgf go-span2"><label class="fl">Endereço</label><input id="ob-end" value="${esc(o.endereco || "")}"></div>
     <div class="fgf"><label class="fl">Responsável</label><select id="ob-resp">${optsUsuarios(o.responsavelUid)}</select></div>
     <div class="fgf"><label class="fl">Situação</label><select id="ob-sit">${Object.entries(SITUACOES_OBRA).map(([k, v]) => `<option value="${k}" ${k === (o.situacao || "nao_iniciada") ? "selected" : ""}>${v}</option>`).join("")}</select></div>
@@ -591,9 +635,14 @@ function formObraHtml(o = {}) {
     <div class="fgf go-span2"><label class="fl">Observações para montar o mapa</label><textarea id="ob-obsmapa" placeholder="Algo que o Claude deve saber ao ler as pranchas">${esc(o.obsMapa || "")}</textarea></div>
   </div></details>`;
 }
+/** Sugestões do campo Cliente: os nomes do cadastro de Clientes do Comercial. */
+async function sugerirClientes() {
+  if (!S.clientes) try { S.clientes = [...new Set((await getDocs(collection(C.db, "clientes"))).docs.map(d => String(d.data().nome || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR")); } catch (e) { console.warn("clientes", e); return; }
+  if ($("ob-clientes")) $("ob-clientes").innerHTML = S.clientes.map(n => `<option value="${esc(n)}">`).join("");
+}
 function lerFormObra() {
   const d = {
-    nome: $("ob-nome").value.trim(), descricao: $("ob-desc").value.trim(), endereco: $("ob-end").value.trim(),
+    nome: $("ob-nome").value.trim(), cliente: $("ob-cliente").value.trim(), descricao: $("ob-desc").value.trim(), endereco: $("ob-end").value.trim(),
     responsavelUid: $("ob-resp").value || null, situacao: $("ob-sit").value, inicioPrev: $("ob-ini").value || null, fimPrev: $("ob-fim").value || null,
     pasta: $("ob-pasta").value.trim(), projeto: $("ob-proj").value.trim(), revisao: $("ob-rev").value.trim(),
     escopo: $("ob-escopo").value.trim(), foraEscopo: $("ob-fora").value.trim(), obsMapa: $("ob-obsmapa").value.trim()
@@ -660,6 +709,7 @@ async function novaObra(pre) {
   // o formulário tem os mesmos campos da aba Cadastro: só um deles pode existir na página
   if ($("obra-corpo").querySelector("#ob-nome")) $("obra-corpo").innerHTML = "";
   let pacote = null;   // pacote do orçamento carregado (cadastro automático)
+  S.clientes = null;
   const doOrcamento = !!(pre && pre.pacote);
   const pkHtml = `<section id="pk-box" class="cad-pk"><div id="pk-escolher" ${doOrcamento ? "hidden" : ""}><h4>Arquivo do orçamento</h4>
     <div class="go-dica">Com ele, a obra já nasce com etapas, tarefas, valores e prazos.</div>
@@ -682,6 +732,7 @@ async function novaObra(pre) {
     if (s && !s.value && s.querySelector('[value="gestor"]')) s.value = "gestor";
   });
   const desenharPrevia = () => { const c = $("pk-cron"); if (c && pacote) c.innerHTML = previaCronograma(pacote, $("ob-ini").value || null); };
+  sugerirClientes();
   $("ob-ini").addEventListener("change", () => { sugerirFim(); desenharPrevia(); });
   $("ob-fim").addEventListener("input", () => { $("ob-fim").dataset.auto = "0"; });
   const carregarPacote = async (nomeArq, ler) => {
@@ -695,7 +746,7 @@ async function novaObra(pre) {
       if (ruins.length) { box.innerHTML = `<div class="go-erro">${ruins.length} linha(s) do pacote com erro — peça ao Claude para gerar de novo:<br>${esc(ruins.slice(0, 5).map(L => `${L.cod || "linha " + L.n}: ${L.erros.join(" ")}`).join(" · "))}</div>`; $("pk-escolher").hidden = false; return; }
       pacote = r.pk;
       const o = pacote.obra, set = (id, v) => { if (v != null && String(v).trim() !== "") $(id).value = String(v).trim(); };
-      set("ob-nome", o.nome); $("ob-nome").dispatchEvent(new Event("input")); set("ob-desc", o.descricao); set("ob-end", o.endereco); set("ob-escopo", o.escopo); set("ob-fora", o.foraEscopo);
+      set("ob-nome", o.nome); $("ob-nome").dispatchEvent(new Event("input")); set("ob-desc", o.descricao); set("ob-end", o.endereco); set("ob-cliente", (pre && pre.cliente) || (pacote.origem || {}).cliente); set("ob-escopo", o.escopo); set("ob-fora", o.foraEscopo);
       if (Array.isArray(o.blocos) && o.blocos.length) $("ob-blocos").value = o.blocos.join(", ");
       sugerirFim();
       const n = t => prev.linhas.filter(L => L.tipo === t).length, valor = prev.linhas.reduce((m, L) => m + (L.tipo === "tarefa" ? (L.pesoN || 0) : 0), 0);
@@ -728,6 +779,7 @@ async function novaObra(pre) {
         catch (e) { $("ob-err").textContent = erroMsg(e); $("ob-usar").disabled = false; }
       };
     }
+    if (pre.cliente) $("ob-cliente").value = pre.cliente;
     if (pre.nome) { $("ob-nome").value = pre.nome; $("ob-nome").dispatchEvent(new Event("input")); }
     if (pre.pacote) await carregarPacote(pre.nomeArquivo || "Arquivo do orçamento", async () => pre.pacote);
   }
@@ -855,6 +907,7 @@ async function renderCadastro() {
   ${o.demo ? `<section class="go-sec go-perigo"><h3>Obra de demonstração</h3><p class="go-dica">Esta obra tem dados fictícios. Apagar remove a obra, as tarefas, os RDOs, os arquivos e o histórico dela.</p><button class="btn-danger" onclick="GO.apagarDemo()">Apagar obra de demonstração</button></section>` : ""}
   ${o.demo ? "" : `<section class="go-sec go-tirar"><div><h3>Tirar esta obra da lista</h3><p class="go-dica">Para obra que ainda não foi ganha ou entrou por engano. Nada é apagado: dá para trazer de volta depois.</p></div><button class="btn-export" onclick="GO.tirarObra()">Tirar da lista</button></section>`}
   <section class="go-sec"><h3>Histórico do cadastro</h3><div id="ob-hist" class="go-muted">Carregando…</div></section>`;
+  sugerirClientes();
   // Mudou o início: as tarefas que ainda não começaram andam junto. Término vazio: sugere o da última tarefa.
   const baseIni = o.inicioPrev || minData(S.itens.filter(i => i.tipo === "tarefa").map(i => i.inicioPrev));
   const aMover = () => planoDePrazos(S.itens, baseIni, $("ob-ini").value);
@@ -884,7 +937,7 @@ async function renderCadastro() {
       itens.slice(0, LOTE).forEach(t => gravar(b, t));
       if (mv) regHist(b, o.id, { alvoTipo: "obra", alvoId: o.id, acao: "editar", resumo: `Prazos de ${itens.length} tarefa(s) movidos em ${mv.dias} dia(s)` });
       b.update(doc(C.db, "obras", o.id), { ...d, atualizadoEm: serverTimestamp() });
-      regHist(b, o.id, { alvoTipo: "obra", alvoId: o.id, acao: "editar", resumo: "Dados da obra alterados", campos: diffCampos(o, d, ["nome", "descricao", "endereco", "responsavelUid", "situacao", "inicioPrev", "fimPrev", "pasta", "projeto", "revisao", "escopo", "foraEscopo", "obsMapa"]) });
+      regHist(b, o.id, { alvoTipo: "obra", alvoId: o.id, acao: "editar", resumo: "Dados da obra alterados", campos: diffCampos(o, d, ["nome", "cliente", "descricao", "endereco", "responsavelUid", "situacao", "inicioPrev", "fimPrev", "pasta", "projeto", "revisao", "escopo", "foraEscopo", "obsMapa"]) });
       await b.commit();
       for (let i = LOTE; i < itens.length; i += LOTE) { const r = writeBatch(C.db); itens.slice(i, i + LOTE).forEach(t => gravar(r, t)); await r.commit(); }
       toast(itens.length ? `Dados salvos e ${itens.length} ${itens.length === 1 ? "prazo movido" : "prazos movidos"}` : "Dados salvos");
@@ -1424,7 +1477,7 @@ function renderRdoLista() {
     <div class="go-rdo-lista">${lista.length ? lista.map(r => {
       const mo = (r.maoDeObra || []).reduce((s, m) => s + (Number(m.qtd) || 0), 0);
       const nat = (r.atividades || []).length;
-      return `<a class="go-rdo-card" href="#acompanhamento/${encodeURIComponent(S.obraId)}/rdo/${r.id}">
+      return `<a class="go-rdo-card" href="#rdo/${encodeURIComponent(S.obraId)}/rdo/${r.id}">
         <div class="go-rdo-data">${fmtData(r.data)}<span>${["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(r.data + "T12:00").getDay()]}</span></div>
         <div class="go-rdo-info"><div>${chipRdo(r.status)}${r.versao > 1 ? ` <span class="go-muted">corrigido (v${r.versao})</span>` : ""}</div>
           <div class="go-muted">${nat} atividade(s) · ${mo} pessoa(s) · ${(r.fotos || []).length} foto(s) · clima: ${esc([r.clima?.manha, r.clima?.tarde].filter(Boolean).join(" / ") || "—")}</div>
@@ -1439,7 +1492,7 @@ async function novoRdo() {
   const data = $("rdo-nova-data").value;
   if (!data) { toast("Escolha a data"); return; }
   if (data > hojeISO()) { toast("Não é possível criar RDO de data futura"); return; }
-  const destino = `#acompanhamento/${encodeURIComponent(S.obraId)}/rdo/${data}`;
+  const destino = `#rdo/${encodeURIComponent(S.obraId)}/rdo/${data}`;
   if (S.rdos.some(r => r.id === data)) { location.hash = destino; return; }
   const anterior = S.rdos.filter(r => r.data < data && r.status !== "cancelado")[0];
   try {
@@ -1463,7 +1516,7 @@ async function novoRdo() {
 
 function abrirRdoEditor(id) {
   const r = S.rdos.find(x => x.id === id);
-  if (!r) { $("obra-corpo").innerHTML = `<div class="obra-vazio"><h3>Relatório de ${fmtData(id)} não encontrado</h3><p><a href="#acompanhamento/${encodeURIComponent(S.obraId)}/rdo">Voltar à lista</a></p></div>`; return; }
+  if (!r) { $("obra-corpo").innerHTML = `<div class="obra-vazio"><h3>Relatório de ${fmtData(id)} não encontrado</h3><p><a href="#rdo/${encodeURIComponent(S.obraId)}/rdo">Voltar à lista</a></p></div>`; return; }
   if (!S.rdoEd || S.rdoEd.id !== id || !S.rdoEd.dirty) S.rdoEd = { id, dirty: false, v: copiaSemTs(r) };
   desenharRdoEditor();
 }
@@ -1504,7 +1557,7 @@ function desenharRdoEditor() {
       ${info ? `<div class="go-ativ-i">${info}</div>` : ""}</div>`;
   }).join("");
   const eventos = (r.eventos || []).slice().reverse();
-  const base = `#acompanhamento/${encodeURIComponent(S.obraId)}/rdo`;
+  const base = `#rdo/${encodeURIComponent(S.obraId)}/rdo`;
   $("obra-corpo").innerHTML = `
   <div class="go-rdo-head">
     <a class="obra-voltar" href="${base}">‹ Relatórios</a>
@@ -1848,7 +1901,7 @@ async function excluirRdo() {
     await b.commit();
     for (const f of r.fotos || []) { const b2 = writeBatch(C.db); b2.delete(R("arquivos", f.id)); b2.commit().catch(() => {}); }
     S.rdoEd = null;
-    location.hash = `#acompanhamento/${encodeURIComponent(S.obraId)}/rdo`;
+    location.hash = `#rdo/${encodeURIComponent(S.obraId)}/rdo`;
   } catch (e) { $("rdo-err").textContent = erroMsg(e); }
 }
 
@@ -1934,7 +1987,6 @@ function renderPainel() {
   const venc = M.tarefas.filter(t => t.fimPrev && t.fimPrev >= hoje && t.fimPrev <= somaDias(hoje, DIAS_VENCIMENTO) && t.situacao !== "concluida").sort((a, b) => a.fimPrev.localeCompare(b.fimPrev));
   const atras = M.tarefas.filter(t => t.atrasada).sort((a, b) => a.fimPrev.localeCompare(b.fimPrev));
   const pend = S.rdos.filter(r => r.status === "enviado");
-  const recentes = S.rdos.filter(r => r.status !== "cancelado").slice(0, 6);
   const porUn = new Map();
   for (const t of M.tarefas) if (t.modo === "producao") {
     const u = t.unidade || "(sem unidade)"; const g = porUn.get(u) || { prev: 0, exe: 0, n: 0, acima: 0 };
@@ -1970,10 +2022,7 @@ function renderPainel() {
     <section class="go-sec"><h3>Vencem nos próximos ${DIAS_VENCIMENTO} dias <span class="go-muted">(${venc.length})</span></h3>${listaT(venc)}</section>
     <section class="go-sec"><h3>Atrasadas <span class="go-muted">(${atras.length})</span></h3>${listaT(atras)}</section>
   </div>
-  <div class="go-cols">
-    <section class="go-sec"><h3>RDOs aguardando aprovação <span class="go-muted">(${pend.length})</span></h3>${pend.length ? `<div class="go-mini">${pend.map(r => `<div onclick="location.hash='${base}/rdo/${r.id}'"><span>${fmtData(r.data)} · ${esc(r.autorNome || "")}</span><span>${(r.atividades || []).length} atividade(s)</span></div>`).join("")}</div>` : `<div class="go-muted">Nenhum.</div>`}</section>
-    <section class="go-sec"><h3>Relatórios recentes</h3>${recentes.length ? `<div class="go-mini">${recentes.map(r => `<div onclick="location.hash='${base}/rdo/${r.id}'"><span>${fmtData(r.data)} ${chipRdo(r.status)}</span><span>${esc(r.autorNome || "")}</span></div>`).join("")}</div>` : `<div class="go-muted">Nenhum relatório ainda.</div>`}</section>
-  </div>
+  ${pend.length ? `<section class="go-sec"><h3>RDOs aguardando aprovação <span class="go-muted">(${pend.length})</span></h3><div class="go-mini">${pend.map(r => `<div onclick="location.hash='#rdo/${encodeURIComponent(S.obraId)}/rdo/${r.id}'"><span>${fmtData(r.data)} · ${esc(r.autorNome || "")}</span><span>${(r.atividades || []).length} atividade(s)</span></div>`).join("")}</div></section>` : ""}
   ${P.gerir ? `<section class="go-sec"><h3>Conferência</h3><div class="go-dica">Recalcula a quantidade executada de cada tarefa a partir dos lançamentos (RDOs, estornos e ajustes) e aponta diferenças.</div><button class="btn-sm" onclick="GO.conferir(this)">Conferir acumulados</button><div id="pn-conf"></div></section>` : ""}`;
   if (c.total) carregarSerie(crit.rotulo);
 }
@@ -2646,6 +2695,12 @@ function injetarCss() {
 .cr-l{display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr);gap:10px;align-items:center;font-size:12px;color:#434A68;margin-bottom:7px}.cr-l>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cr-l p{position:relative;height:14px;border-radius:99px;background:#fff;margin:0}.cr-l i{position:absolute;top:0;bottom:0;border-radius:99px;background:var(--vs-blue)}
 .cr-x p{background:none;display:flex;justify-content:space-between;color:#21214F}
 .go-mais{margin-top:14px;border-top:1px solid #E8EEF7;padding-top:4px}.go-mais summary{cursor:pointer;font-size:13.5px;font-weight:700;color:var(--vs-blue-light);padding:9px 0}.go-mais summary span{font-weight:400;color:#666D88;margin-left:4px}
+.ob-qs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:26px}.ob-q{text-align:left;border:none;cursor:pointer;font-family:inherit;color:#21214F;background:#fff;border-radius:16px;padding:18px 22px;box-shadow:0 1px 2px rgba(33,33,79,.05),0 8px 24px -12px rgba(33,33,79,.16)}
+.ob-q b{display:block;font:800 36px/1.1 Sora,Archivo,sans-serif;letter-spacing:-.03em}.ob-q span{font-size:14px;color:#535A77}.ob-q:first-child{background:#21214F}.ob-q:first-child :is(b,span){color:#fff}.ob-q:nth-child(2){background:#D4EEFF}.ob-q:nth-child(2) span{color:#434A68}.ob-q:focus-visible{outline:3px solid var(--vs-blue);outline-offset:2px}
+.ob-sec{margin-bottom:28px;scroll-margin-top:90px}.ob-sec h3{font:700 18px Sora,Archivo,sans-serif;letter-spacing:-.02em;color:#21214F;margin:0 0 12px}.ob-sec h3 span{display:inline-block;margin-left:6px;font:700 12px/1 Archivo,sans-serif;letter-spacing:0;background:#E6EDF8;border-radius:99px;padding:5px 10px;vertical-align:middle}.ob-nada{font-size:13.5px;color:#535A77;margin:8px 0 0}.ob-nada a{color:var(--vs-blue-light);font-weight:600}
+.ob-cl{background:#fff;border-radius:16px;padding:18px 20px;box-shadow:0 1px 2px rgba(33,33,79,.05),0 8px 24px -12px rgba(33,33,79,.16)}.ob-cl-n{display:flex;align-items:center;gap:12px;font-size:15px;margin-bottom:8px}.ob-cl-n i{flex:none;width:38px;height:38px;border-radius:12px;background:#D4EEFF;display:grid;place-items:center;font:700 16px Sora,Archivo,sans-serif}
+.ob-cl a{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #EDF1F7;font-size:13px;color:#21214F;text-decoration:none}.ob-cl a:hover span:first-child{text-decoration:underline}.ob-cl a .go-sit{flex:none}
+@media(max-width:700px){.ob-qs{gap:8px}.ob-q{padding:14px 12px}.ob-q b{font-size:28px}.ob-q span{font-size:12px}}
 .go-tirar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.go-tirar h3{margin-bottom:2px}.go-tirar .go-dica{margin:0}
 .go-guard{margin-top:22px;max-width:760px}.go-guard .go-membro{background:#fff;padding:12px 14px;border-radius:12px;margin-top:6px}
 .cad-mv{display:flex;align-items:center;gap:12px;background:#D4EEFF;border-radius:12px;padding:12px 14px;margin-top:14px;font-size:13px;color:#21214F;cursor:pointer}.cad-mv span{flex:1}.cad-mv b{display:block}.go-sec .cad-mv input{width:18px;height:18px;flex:none}
