@@ -195,7 +195,7 @@ export const capacidades = papel => ({
 // ---------------------------------------------------------------------
 let C = null;                 // contexto vindo do index.html
 const S = {
-  obras: [], obrasJson: [], usuarios: [], unsubObras: null, unsubUsuarios: null,
+  obras: [], guardadas: [], obrasJson: [], usuarios: [], unsubObras: null, unsubUsuarios: null,
   obraId: null, unsubItens: null, unsubRdos: null, itens: [], itensProntos: false, rdos: [], modelo: null,
   aba: null, rota: [], sub: [], modoHub: null,
   ui: { busca: "", situacao: "", resp: "", etapa: "", prazo: "", soEtapas: false, ocultarConcluidas: false, abertos: new Set(), limite: 600, inicializado: null },
@@ -254,8 +254,9 @@ async function assinarGeral() {
     S.unsubObras = onSnapshot(q, snap => {
       const fs = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(o => o.nome);
       // Obras do obras.json ainda não cadastradas no banco continuam aparecendo (só o mapa).
+      S.guardadas = fs.filter(o => o.guardada);
       const leg = S.obrasJson.filter(j => !fs.some(o => o.id === j.id)).map(j => ({ ...j, legado: true, situacao: mapSituacaoLegado(j.status) }));
-      S.obras = [...fs.map(o => { const j = S.obrasJson.find(x => x.id === o.id); return { ...o, blocos: mesclarBlocos(o.blocos, j && j.blocos) }; }), ...leg]
+      S.obras = [...fs.filter(o => !o.guardada).map(o => { const j = S.obrasJson.find(x => x.id === o.id); return { ...o, blocos: mesclarBlocos(o.blocos, j && j.blocos) }; }), ...leg]
         .sort((a, b) => (a.demo ? 1 : 0) - (b.demo ? 1 : 0) || String(a.nome).localeCompare(String(b.nome), "pt-BR"));
       // obra aberta antes de aparecer na lista (recém-criada ou recém-cadastrada): assina agora
       const oa = obraAtual();
@@ -366,7 +367,8 @@ function renderListaObras() {
       <span>${esc(legadas.map(o => o.nome).join(", "))} ainda ${legadas.length === 1 ? "está" : "estão"} só no arquivo obras.json. Ao cadastrar, nada do mapa é apagado — você define quem acessa e libera Painel, Tarefas e RDO.</span></div>
       <button class="btn-migr" onclick="GO.migrarLegadas()">Cadastrar agora</button></div>` : ""}
     ${S.obras.length ? `<div class="obras-grid">${S.obras.map(cardObra).join("")}</div>`
-      : `<div class="obra-vazio"><div class="obra-vazio-ic">🏗️</div><h3>Nenhuma obra liberada para você</h3><p>Peça a um administrador para incluir seu usuário na equipe da obra.</p></div>`}`;
+      : `<div class="obra-vazio"><div class="obra-vazio-ic">🏗️</div><h3>Nenhuma obra liberada para você</h3><p>Peça a um administrador para incluir seu usuário na equipe da obra.</p></div>`}
+    ${admin && S.guardadas.length && S.modoHub !== "rdo" ? `<details class="go-mais go-guard"><summary>Fora da lista <span>${S.guardadas.length}</span></summary>${S.guardadas.map(o => `<div class="go-membro"><div><b>${esc(o.nome)}</b><span>${o.origemOrcamento && o.origemOrcamento.proposta ? `Orçamento ${esc(o.origemOrcamento.proposta)} · ` : ""}o cadastro está guardado</span></div><button class="btn-export" onclick="GO.trazerObra('${esc(o.id)}')">Trazer de volta</button></div>`).join("")}</details>` : ""}`;
 }
 function cardObra(o) {
   const destino = S.modoHub === "rdo" && !o.legado ? "/rdo" : "";
@@ -711,14 +713,18 @@ async function novaObra(pre) {
   $("pk-arq").onchange = e => { const f = e.target.files[0]; if (f) carregarPacote(f.name, () => f.text()); };
   if (pre) {
     const chave = v => { const m = String(v || "").match(/(\d{1,4})\s*[\/.-]\s*(\d{2,4})/); return m ? `${Number(m[1])}/${m[2].slice(-2)}` : ""; };
-    const ja = chave(pre.numero) && S.obras.find(o => !o.legado && o.origemOrcamento && chave(o.origemOrcamento.proposta) === chave(pre.numero));
+    const ja = chave(pre.numero) && [...S.obras, ...S.guardadas].find(o => !o.legado && o.origemOrcamento && chave(o.origemOrcamento.proposta) === chave(pre.numero));
     if (ja) {
       const av = document.createElement("div"); av.className = "go-ok-box";
-      av.innerHTML = `A obra <b>${esc(ja.nome)}</b> já foi cadastrada com a proposta ${esc(pre.numero)}. <button class="btn-save" id="ob-usar" style="margin-top:8px">Usar essa obra</button>`;
-      $("pk-box").before(av);
+      av.innerHTML = `A obra <b>${esc(ja.nome)}</b> ${ja.guardada ? "está guardada fora da lista, com tudo que já foi preenchido" : `já foi cadastrada com a proposta ${esc(pre.numero)}`}.<br><button class="btn-save" id="ob-usar" style="margin-top:8px">${ja.guardada ? "Trazer de volta" : "Usar essa obra"}</button>`;
+      $("pk-box").prepend(av);
       $("ob-usar").onclick = async () => {
         $("ob-usar").disabled = true;
-        try { await pre.aoCriar(ja.id, ja.nome); fecharModal(); toast("Proposta ligada à obra"); location.hash = `#acompanhamento/${ja.id}/painel`; }
+        try {
+          if (ja.guardada) await mudarGuardada(ja, false, []);
+          await pre.aoCriar(ja.id, ja.nome); fecharModal(); toast(ja.guardada ? "Obra de volta: confira o início" : "Proposta ligada à obra");
+          location.hash = `#acompanhamento/${ja.id}/${ja.guardada ? "cadastro" : "painel"}`;
+        }
         catch (e) { $("ob-err").textContent = erroMsg(e); $("ob-usar").disabled = false; }
       };
     }
@@ -793,6 +799,43 @@ async function migrarLegadas() {
   };
 }
 
+/** Guarda a obra fora da lista (ou traz de volta) e solta ou religa as propostas. Nenhum dado da obra é apagado. */
+async function mudarGuardada(o, guardar, propostas) {
+  const b = writeBatch(C.db), hist = txt => [{ txt, ts: new Date().toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) }];
+  b.update(doc(C.db, "obras", o.id), { guardada: guardar, propostasGuardadas: guardar ? propostas.map(p => p.id) : [], atualizadoEm: serverTimestamp() });
+  for (const p of propostas) b.update(doc(C.db, "propostas", p.id), guardar
+    ? { obraId: null, obraNome: null, hist: [...(p.hist || []), ...hist("Obra tirada da lista: " + o.nome)] }
+    : { obraId: o.id, obraNome: o.nome, hist: [...(p.hist || []), ...hist("Obra de volta à lista: " + o.nome)] });
+  if (guardar) {
+    // o robô do WhatsApp deixa de pedir RDO desta obra
+    const robo = await getDocs(collection(C.db, "robo_contatos"));
+    robo.docs.forEach(d => {
+      const c = d.data(), novo = {};
+      for (const k of ["obras", "obrasGestor"]) if (Array.isArray(c[k]) && c[k].includes(o.id)) novo[k] = c[k].filter(x => x !== o.id);
+      if (Object.keys(novo).length) b.update(doc(C.db, "robo_contatos", d.id), novo);
+    });
+  }
+  regHist(b, o.id, { alvoTipo: "obra", alvoId: o.id, acao: "editar", resumo: guardar ? "Obra tirada da lista" : "Obra de volta à lista" });
+  await b.commit();
+}
+async function tirarObra() {
+  const o = obraAtual(); if (!o || o.legado || o.demo || !pode().admin) return;
+  const n = S.rdos.length;
+  if ((await perguntar("Tirar da lista", `<b>${esc(o.nome)}</b> sai da lista de obras e da proposta, e o robô do WhatsApp para de pedir RDO dela.${n ? ` Ela já tem ${n} ${n === 1 ? "RDO, que continua guardado" : "RDOs, que continuam guardados"}.` : ""} Nada é apagado.`, { botao: "Tirar da lista" })) === null) return;
+  try {
+    const ps = await getDocs(query(collection(C.db, "propostas"), where("obraId", "==", o.id)));
+    await mudarGuardada(o, true, ps.docs.map(d => ({ id: d.id, ...d.data() })));
+    toast("Obra tirada da lista"); location.hash = "#acompanhamento";
+  } catch (e) { toast(erroMsg(e)); }
+}
+async function trazerObra(id) {
+  const o = S.guardadas.find(x => x.id === id); if (!o || C.perfil() !== "admin") return;
+  try {
+    const ps = (await Promise.all((o.propostasGuardadas || []).map(p => getDoc(doc(C.db, "propostas", p))))).filter(d => d.exists() && !d.data().obraId).map(d => ({ id: d.id, ...d.data() }));
+    await mudarGuardada(o, false, ps); toast("Obra de volta à lista");
+  } catch (e) { toast(erroMsg(e)); }
+}
+
 /** Novos prazos das tarefas não iniciadas quando o início da obra muda. Puro — testado separadamente. */
 export function planoDePrazos(itens, de, para) {
   const dias = de && para ? Math.round((Date.parse(para + "T00:00:00Z") - Date.parse(de + "T00:00:00Z")) / 864e5) : 0;
@@ -810,6 +853,7 @@ async function renderCadastro() {
     <section class="go-sec"><h3>Equipe e acesso</h3><div id="ob-membros">${membrosHtml(o)}</div><div class="go-erro" id="mb-err"></div><div class="go-row-end"><button class="btn-save" id="mb-salvar">Salvar equipe</button></div></section>
   </div>
   ${o.demo ? `<section class="go-sec go-perigo"><h3>Obra de demonstração</h3><p class="go-dica">Esta obra tem dados fictícios. Apagar remove a obra, as tarefas, os RDOs, os arquivos e o histórico dela.</p><button class="btn-danger" onclick="GO.apagarDemo()">Apagar obra de demonstração</button></section>` : ""}
+  ${o.demo ? "" : `<section class="go-sec go-tirar"><div><h3>Tirar esta obra da lista</h3><p class="go-dica">Para obra que ainda não foi ganha ou entrou por engano. Nada é apagado: dá para trazer de volta depois.</p></div><button class="btn-export" onclick="GO.tirarObra()">Tirar da lista</button></section>`}
   <section class="go-sec"><h3>Histórico do cadastro</h3><div id="ob-hist" class="go-muted">Carregando…</div></section>`;
   // Mudou o início: as tarefas que ainda não começaram andam junto. Término vazio: sugere o da última tarefa.
   const baseIni = o.inicioPrev || minData(S.itens.filter(i => i.tipo === "tarefa").map(i => i.inicioPrev));
@@ -2560,7 +2604,7 @@ async function roboWhatsapp() {
   };
 }
 window.GO = {
-  fecharModal, roboWhatsapp, novaObra, migrarLegadas, criarDemo, apagarDemo,
+  fecharModal, roboWhatsapp, novaObra, tirarObra, trazerObra, migrarLegadas, criarDemo, apagarDemo,
   abrirItem, excluirItem, mover, ajustarProducao, anexarItem, removerAnexoItem, carregarHistItem, baixarArquivo,
   alternar: id => { S.ui.abertos.has(id) ? S.ui.abertos.delete(id) : S.ui.abertos.add(id); renderLinhas(); },
   expandir: tudo => { S.ui.abertos = tudo ? new Set(S.itens.filter(i => i.tipo !== "tarefa").map(i => i.id)) : new Set(); renderLinhas(); },
@@ -2602,6 +2646,8 @@ function injetarCss() {
 .cr-l{display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr);gap:10px;align-items:center;font-size:12px;color:#434A68;margin-bottom:7px}.cr-l>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cr-l p{position:relative;height:14px;border-radius:99px;background:#fff;margin:0}.cr-l i{position:absolute;top:0;bottom:0;border-radius:99px;background:var(--vs-blue)}
 .cr-x p{background:none;display:flex;justify-content:space-between;color:#21214F}
 .go-mais{margin-top:14px;border-top:1px solid #E8EEF7;padding-top:4px}.go-mais summary{cursor:pointer;font-size:13.5px;font-weight:700;color:var(--vs-blue-light);padding:9px 0}.go-mais summary span{font-weight:400;color:#666D88;margin-left:4px}
+.go-tirar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.go-tirar h3{margin-bottom:2px}.go-tirar .go-dica{margin:0}
+.go-guard{margin-top:22px;max-width:760px}.go-guard .go-membro{background:#fff;padding:12px 14px;border-radius:12px;margin-top:6px}
 .cad-mv{display:flex;align-items:center;gap:12px;background:#D4EEFF;border-radius:12px;padding:12px 14px;margin-top:14px;font-size:13px;color:#21214F;cursor:pointer}.cad-mv span{flex:1}.cad-mv b{display:block}.go-sec .cad-mv input{width:18px;height:18px;flex:none}
 .go-aguard{max-width:760px;margin:0 auto}
 .go-aguard-meta{margin-top:18px;grid-template-columns:150px 1fr;text-align:left}
