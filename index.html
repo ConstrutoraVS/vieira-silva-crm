@@ -863,12 +863,15 @@
   const colunaDe=p=>{const e=Number(p.etapa);return e===1||e===3?2:e;};
   const podeCadastrarObra=()=>currentUserRole==='admin';
 
+  function obraHtml(p){
+    const id=escH(p.id);
+    if(p.obraId) return `<a class="fn-tag ok" title="Abrir a obra" href="#acompanhamento/${encodeURIComponent(p.obraId)}/painel" onclick="event.stopPropagation()">✓ Obra cadastrada</a>`;
+    return podeCadastrarObra()?`<button class="fn-tag" title="Ir para o cadastro da obra" onclick="event.stopPropagation();cadastrarObraDaProposta('${id}')">+ Cadastrar obra</button>`:'';
+  }
+
   function situacaoHtml(p){
     const e=Number(p.etapa),id=escH(p.id);
-    if(e===6){
-      if(p.obraId) return `<a class="fn-tag ok" title="Abrir a obra" href="#acompanhamento/${encodeURIComponent(p.obraId)}/painel" onclick="event.stopPropagation()">✓ Obra cadastrada</a>`;
-      return podeCadastrarObra()?`<button class="fn-tag" title="Ir para o cadastro da obra" onclick="event.stopPropagation();cadastrarObraDaProposta('${id}')">+ Cadastrar obra</button>`:'';
-    }
+    if(e===6) return ''; // o cadastro da obra fica na aba Aprovados
     if(e===7) return p.motivoPerda?`<div class="fn-motivo">Motivo: ${escH(p.motivoPerda.toLowerCase())}${p.motivoPerdaObs?` (${escH(p.motivoPerdaObs)})`:''}</div>`
       :`<button class="fn-link" onclick="event.stopPropagation();abrirPerdeu('${id}')">Informar o motivo</button>`;
     if(ETAPAS_ENVIADA.includes(e)){
@@ -952,10 +955,7 @@
   }
   window.marcarGanhou=async(id)=>{
     const p=propostas.find(x=>x.id===id);
-    if(!p||!await moverProposta(id,6)||p.obraId||!podeCadastrarObra())return;
-    document.getElementById('ganhou-txt').innerHTML=`<b>${escH(tituloDe(p))}</b> foi para Ganho. ${p.pacoteObra?'O cadastro da obra já vem com as etapas, tarefas e valores do orçamento. Falta só a data de início.':'Esta proposta não tem o arquivo do orçamento. Você pode escolher o arquivo ou preencher a obra à mão.'}`;
-    document.getElementById('ganhou-ok').onclick=()=>{closeModal('modal-ganhou');cadastrarObraDaProposta(id);};
-    document.getElementById('modal-ganhou').classList.add('open');
+    if(p&&await moverProposta(id,6)) showToast('Proposta ganha! Ela está em Aprovados.');
   };
   let _perdaId=null;
   window.abrirPerdeu=(id)=>{
@@ -1184,7 +1184,7 @@
   function botoesServico(x){
     const id=escH(x.p.id),b=(txt,acao)=>`<button class="fn-tag" onclick="event.stopPropagation();${acao}('${id}')">${txt}</button>`;
     return (x.sit==='nao_iniciado'?b('▶ Iniciar serviço','iniciarServico'):x.sit==='iniciado'?b('+ Medição','abrirModalMedicao')+b('Concluir','concluirServico'):'')
-      +(x.sit!=='concluido'||x.p.obraId?situacaoHtml(x.p):'');
+      +(x.sit!=='concluido'||x.p.obraId?obraHtml(x.p):'');
   }
   const abreServico=id=>`tabindex="0" onclick="abrirEditServico('${id}')" onkeydown="if(event.key==='Enter'&&event.target===this)abrirEditServico('${id}')"`;
 
@@ -2122,7 +2122,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   <div class="tabs">
     <button class="tab active" onclick="showPanel('dashboard',this)">📊 Dashboard</button>
     <button class="tab" onclick="showPanel('funil',this)">📋 Funil</button>
-    <button class="tab" onclick="showPanel('servicos',this);renderServicos()">🔧 Serviços</button>
+    <button class="tab" onclick="showPanel('servicos',this);renderServicos()">✅ Aprovados</button>
     <button class="tab" onclick="showPanel('nf',this);renderNotasFiscais()">🧾 Notas Fiscais</button>
     <button class="tab" onclick="showPanel('alertas',this)">🔔 Alertas</button>
     <button class="tab" onclick="showPanel('clientes',this)">🏢 Clientes</button>
@@ -2187,8 +2187,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   <!-- SERVIÇOS EM ANDAMENTO -->
   <div id="panel-servicos" class="panel">
     <div class="fn-top">
-      <div class="fn-titulo">Serviços</div>
-      <select id="srv-ano" class="fn-ano" aria-label="Ano dos serviços" onchange="escolherAno(this.value)"></select>
+      <div class="fn-titulo">Aprovados</div>
+      <select id="srv-ano" class="fn-ano" aria-label="Ano dos aprovados" onchange="escolherAno(this.value)"></select>
       <div class="fn-seg"><button id="srv-btn-situacao" onclick="verServicos('situacao')">Por situação</button><button id="srv-btn-cliente" onclick="verServicos('cliente')">Por cliente</button></div>
       <input id="srv-busca" type="search" placeholder="Buscar serviço ou cliente" aria-label="Buscar serviço ou cliente" oninput="renderServicos()">
     </div>
@@ -2339,13 +2339,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
     <div class="mh"><div class="mt" id="srv-acao-titulo"></div><button class="mc" onclick="closeModal('modal-srv-acao')">×</button></div>
     <div class="fg" id="srv-acao-corpo"></div>
     <div class="mf"><button class="btn-cancel" onclick="closeModal('modal-srv-acao')">Cancelar</button><button class="btn-save" id="srv-acao-ok"></button></div>
-  </div>
-</div>
-<div class="modal-bg" id="modal-ganhou">
-  <div class="modal" style="max-width:420px">
-    <div class="mh"><div class="mt">Proposta ganha</div><button class="mc" onclick="closeModal('modal-ganhou')">×</button></div>
-    <div class="fg"><div class="fn-dica" id="ganhou-txt"></div></div>
-    <div class="mf"><button class="btn-cancel" onclick="closeModal('modal-ganhou')">Depois</button><button class="btn-save" id="ganhou-ok">Cadastrar a obra</button></div>
   </div>
 </div>
 <div class="modal-bg" id="modal-perdeu">
