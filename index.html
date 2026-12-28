@@ -416,9 +416,6 @@
     }
   }
 
-  let _cdOrdem='nome';const _cdAbertos=new Set();
-  window.ordenarClientes=v=>{_cdOrdem=v;renderClientes();};
-  window.abrirFichaCliente=k=>{if(!_cdAbertos.delete(k))_cdAbertos.add(k);renderClientes();document.querySelector(`#clientes-list .ap-h[data-k="${CSS.escape(k)}"]`)?.focus();};
   const compradoresDe=cl=>compradores.filter(c=>c.clientes?.length?c.clientes.some(x=>x.id===cl.id):c.clienteId===cl.id);
   function linkTelefone(t){
     const n=String(t||'').replace(/\D/g,''),z=/^\d{10,11}$/.test(n)?'55'+n:/^55\d{10,11}$/.test(n)?n:'';
@@ -430,34 +427,14 @@
     const list=document.getElementById('clientes-list');
     if(!list)return;
     const busca=semAcento(document.getElementById('cd-busca').value);
-    ['nome','negocios'].forEach(v=>{const on=v===_cdOrdem,b=document.getElementById('cd-btn-'+v);b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);});
-    // Ficha de cada cliente com as propostas dele; quem só existe nas propostas entra como "sem cadastro", e o nome com várias unidades, como "unidade a definir".
-    const fichas=new Map(clientes.map(c=>[c.id,{k:c.id,c,nome:c.nome||'',ps:[],comps:compradoresDe(c)}]));
-    propostas.filter(visivel).forEach(p=>{
-      const donos=clientesDaProposta(p);
-      if(donos.length===1) fichas.get(donos[0].id).ps.push(p);
-      else if(semAcento(p.cliente)){
-        const k='sem:'+semAcento(p.cliente);
-        if(!fichas.has(k))fichas.set(k,{k,c:null,nome:p.cliente,ps:[],comps:[],unidades:donos.length});
-        fichas.get(k).ps.push(p);
-      }
-    });
-    const todas=[...fichas.values()].map(f=>{
-      const n=t=>f.ps.filter(p=>t(colunaDe(p))).length;
-      return {...f,abertas:n(e=>e<6),ganhas:n(e=>e===6),perdidas:n(e=>e===7),valor:f.ps.reduce((a,p)=>a+(colunaDe(p)===6?valorDe(p):0),0)};
-    });
-    const cad=todas.filter(f=>f.c),semFone=f=>!f.c.telefone&&!f.c.email&&!f.comps.some(x=>x.telefone||x.email)&&!(f.c.contatos||[]).some(x=>x.telefone||x.email),semCad=todas.filter(f=>!f.c&&!f.unidades).length,distintos=t=>new Set(todas.filter(t).map(f=>semAcento(f.nome))).size,mudos=cad.filter(semFone).length;
-    document.getElementById('cd-resumo').innerHTML=`<div><b>${cad.length}</b>${cad.length===1?'cliente cadastrado':'clientes cadastrados'}</div><div><b>${distintos(f=>f.abertas)}</b>com proposta em aberto</div><div><b>${distintos(f=>f.ganhas)}</b>já fecharam com a gente</div>${semCad?`<div class="al"><b>${semCad}</b>${semCad===1?'nome':'nomes'} no funil sem cadastro</div>`:`<div><b>${mudos}</b>sem telefone nem e-mail</div>`}`;
-    const nomes=(a,b)=>a.nome.localeCompare(b.nome,'pt-BR')||(a.c?.unidade||'').localeCompare(b.c?.unidade||'','pt-BR');
-    const xs=todas.filter(f=>!busca||semAcento([f.nome,f.c?.unidade,f.c?.cnpj,f.c?.telefone,f.c?.email,...(f.c?.contatos||[]).map(x=>x.nome),...f.comps.map(x=>x.nome)].join(' ')).includes(busca))
-      .sort(_cdOrdem==='nome'?nomes:(a,b)=>b.valor-a.valor||b.ganhas-a.ganhas||b.ps.length-a.ps.length||nomes(a,b));
-    const num=(n,t)=>`<span class="ap-v l cd-n${n?'':' z'}" data-t="${t}">${n||'—'}</span>`;
-    list.innerHTML=!xs.length?`<div class="empty">${busca?'Nenhum cliente nesta busca.':'Nenhum cliente cadastrado.'}</div>`:`<section class="ap cd"><div class="ap-c"><span>Cliente</span><span>Contato</span><span>Em aberto</span><span>Ganhas</span><span>Perdidas</span><span>Valor ganho</span><span></span></div>${xs.map(f=>{
-      const c=f.c,on=_cdAbertos.has(f.k),pri=c&&[c,...f.comps,...(c.contatos||[])].find(x=>x.telefone||x.email);
-      return `<div class="ap-g"><div class="ap-h" role="button" tabindex="0" data-k="${escH(f.k)}" aria-expanded="${on}" onclick="abrirFichaCliente(this.dataset.k)" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();this.click()}">
-        <span class="ap-n"><b>${escH(f.nome)}</b><span class="ap-q">${c?escH(c.unidade||''):`<span class="sv-v">${f.unidades?'Unidade a definir':'Sem cadastro'}</span>`}</span></span>
-        <span class="cd-ct">${pri?`${pri!==c?escH(pri.nome)+' ':''}${pri.telefone?linkTelefone(pri.telefone):linkEmail(pri.email)}`:c?'<span class="cd-v">Sem contato</span>':f.unidades?`<span class="cd-v">${f.unidades} unidades cadastradas</span>`:`<button class="fn-tag" onclick="event.stopPropagation();openNovoCliente(this.closest('.ap-h').querySelector('b').textContent)">Cadastrar</button>`}</span>
-        ${num(f.abertas,'em aberto')}${num(f.ganhas,f.ganhas===1?'ganha':'ganhas')}${num(f.perdidas,f.perdidas===1?'perdida':'perdidas')}<span class="ap-v">${f.valor?reais(f.valor):'—'}</span><span class="ap-x">${on?'▴':'▾'}</span></div>${on?fichaCliente(f):''}</div>`;}).join('')}</section>`;
+    const xs=clientes.map(c=>({c,gente:[...compradoresDe(c).map(x=>[x.nome,'Comprador']),...(c.contatos||[]).map(x=>[x.nome,x.cargo])]}))
+      .filter(({c,gente})=>!busca||semAcento([c.nome,c.unidade,c.cnpj,c.telefone,c.email,c.obs,...gente.flat()].join(' ')).includes(busca))
+      .sort((a,b)=>String(a.c.nome).localeCompare(String(b.c.nome),'pt-BR')||(a.c.unidade||'').localeCompare(b.c.unidade||'','pt-BR'));
+    const cel=(t,v)=>`<span class="cd-i${v?'':' z'}" data-t="${t}">${v||'—'}</span>`;
+    document.getElementById('cd-total').textContent=plural(xs.length,'cliente','clientes');
+    list.innerHTML=!xs.length?`<div class="empty">${busca?'Nenhum cliente nesta busca.':'Nenhum cliente cadastrado.'}</div>`:`<section class="ap cd"><div class="ap-c"><span>Cliente</span><span>CNPJ</span><span>Telefone</span><span>E-mail</span><span>Contatos</span></div>${xs.map(({c,gente})=>`<div class="ap-g"><div class="ap-h" role="button" tabindex="0" onclick="openEditCliente('${escH(c.id)}')" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();this.click()}">
+        <span class="ap-n"><b>${escH(c.nome)}</b>${c.unidade?`<span class="ap-q">${escH(c.unidade)}</span>`:''}</span>
+        ${cel('CNPJ',escH(c.cnpj))}${cel('Telefone',c.telefone&&linkTelefone(c.telefone))}${cel('E-mail',c.email&&linkEmail(c.email))}${cel('Contatos',gente.map(([n,g])=>`<span class="cd-p"><b>${escH(n)}</b>${g?' '+escH(g):''}</span>`).join(''))}</div></div>`).join('')}</section>`;
     const compFiltro=document.getElementById('comp-filtro-cliente');
     if(compFiltro){
       const cur=compFiltro.value;
@@ -467,22 +444,11 @@
     }
   };
 
-  function fichaCliente(f){
-    const c=f.c,pessoa=(x,papel)=>`<div class="cd-p"><b>${escH(x.nome)}</b><span>${escH(papel)}</span>${x.telefone?linkTelefone(x.telefone):''}${x.email?linkEmail(x.email):''}</div>`;
-    const dados=c?[['CNPJ',escH(c.cnpj)],['Telefone',c.telefone&&linkTelefone(c.telefone)],['E-mail',c.email&&linkEmail(c.email)],['Observações',escH(c.obs)]].filter(x=>x[1]):[];
-    const gente=c?[...f.comps.map(x=>pessoa(x,'Comprador')),...(c.contatos||[]).map(x=>pessoa(x,x.cargo||'Contato'))].join(''):'';
-    const ps=[...f.ps].sort((a,b)=>ORDEM_FUNIL.indexOf(colunaDe(a))-ORDEM_FUNIL.indexOf(colunaDe(b)));
-    return `<div class="ap-l"><div class="cd-f">${dados.map(([t,v])=>`<div><small>${t}</small>${v}</div>`).join('')}<div class="cd-a">${c?`<button class="fn-tag" onclick="novaPropostaDe('${escH(c.id)}')">+ Nova proposta</button><button class="fn-tag" onclick="openEditCliente('${escH(c.id)}')">Editar cadastro</button>`:`<span>${f.unidades?'Abra cada proposta e escolha de qual unidade ela é.':'Este nome está nas propostas, mas não no cadastro de clientes.'}</span>`}</div></div>${gente?`<div class="cd-g">${gente}</div>`:''}
-      ${ps.map(p=>{const e=colunaDe(p),v=valorDe(p),id=escH(p.id);
-        return `<div class="fn-li" tabindex="0" onclick="openEditModal('${id}')" onkeydown="if(event.key==='Enter'&&event.target===this)openEditModal('${id}')"><span class="fn-no">${escH(numeroDe(p))}</span><span class="ti">${escH(tituloDe(p))}</span><span class="et"><i style="background:${DOTS[e]}"></i>${STAGE_SHORT[e].replace('🔥 ','')}</span><span>Funil de ${anoDe(p)}</span><span class="va">${v?reais(v):'A definir'}</span></div>`;}).join('')||'<div class="empty slim">Nenhuma proposta ainda.</div>'}</div>`;
-  }
-  window.novaPropostaDe=id=>{openNovaProposta();populateClienteSelect(id);filtrarCompradorPorCliente(id,'');};
-
-  window.openNovoCliente=(nome='')=>{
+  window.openNovoCliente=()=>{
     editClienteId=null;
     document.getElementById('cl-modal-titulo').textContent='Novo cliente';
     document.getElementById('cl-excluir').style.display='none';
-    document.getElementById('cl-nome').value=nome;
+    document.getElementById('cl-nome').value='';
     document.getElementById('cl-unidade').value='';
     document.getElementById('cl-cnpj').value='';
     document.getElementById('cl-tel').value='';
@@ -996,7 +962,6 @@
     renderServicos();
     renderNotasFiscais();
     renderAlertas();
-    renderClientes();
     contarAvisos();
   };
 
@@ -2076,12 +2041,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .cl-info{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:#666;margin-bottom:4px}
 .cl-obs{font-size:12px;color:#aaa;margin-top:4px;font-style:italic}
 .cl-actions{display:flex;gap:4px;flex-shrink:0}
-.cd .ap-c,.cd .ap-h{grid-template-columns:minmax(0,1.4fr) minmax(0,1.3fr) 80px 70px 70px 130px 20px}
-.cd-ct{font-size:12px;color:#41526b;min-width:0;overflow-wrap:anywhere}.cd-v{color:#8795A8}
-.cd-f{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:flex-start;padding:12px 16px;font-size:12px;color:#1a1a1a}.cd-f small{display:block;font-size:11px;color:#5b6b82;margin-bottom:2px}
-.cd-a{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px;align-items:center;color:#51617a}
-.cd-g{display:flex;flex-wrap:wrap;gap:8px;padding:0 16px 12px}.cd-p{display:flex;flex-wrap:wrap;gap:3px 10px;align-items:center;background:#fff;border:1px solid #dbe5f2;border-radius:8px;padding:6px 10px;font-size:12px;color:#51617a}.cd-p b{color:#1a1a1a}
-@media(max-width:760px){.cd .ap-c,.cd .ap-v.cd-n.z{display:none}.cd .ap-h{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}.cd .ap-n,.cd .cd-ct{width:100%}.cd .ap-v.cd-n{text-align:left;font-size:12px}.cd .ap-v.cd-n::before{content:none}.cd .ap-v.cd-n::after{content:' ' attr(data-t)}.cd .ap-v:not(.cd-n){margin-left:auto;white-space:nowrap}.cd-a{margin-left:0}}
+.cd .ap-c,.cd .ap-h{grid-template-columns:minmax(0,1.4fr) 150px 140px minmax(0,1.1fr) minmax(0,1.4fr)}.cd .ap-c>span:nth-child(n){text-align:left}.cd .ap-n b{margin-bottom:0}
+.cd-i{font-size:12px;color:#41526b;min-width:0;overflow-wrap:anywhere}.cd-i.z{color:#8795A8}.cd-p{display:block}.cd-p b{color:#1a1a1a}
+@media(max-width:760px){.cd .ap-c,.cd-i.z{display:none}.cd .ap-h{grid-template-columns:minmax(0,1fr);gap:4px}.cd-i::before{content:attr(data-t) ': ';color:#5b6b82}}
 
 /* CONTATOS DO CLIENTE (modal) */
 .contatos-section{margin-top:14px;border-top:1.5px solid #f0efea;padding-top:12px}
@@ -2357,11 +2319,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   <div id="panel-clientes" class="panel">
     <div class="fn-top">
       <div class="fn-titulo">Clientes</div>
-      <div class="fn-seg"><button id="cd-btn-nome" onclick="ordenarClientes('nome')">A a Z</button><button id="cd-btn-negocios" onclick="ordenarClientes('negocios')">Mais negócios</button></div>
-      <input id="cd-busca" type="search" placeholder="Buscar cliente, contato ou CNPJ" aria-label="Buscar cliente, contato ou CNPJ" oninput="renderClientes()">
+      <input id="cd-busca" type="search" placeholder="Buscar cliente ou contato" aria-label="Buscar cliente, contato ou CNPJ" oninput="renderClientes()">
+      <span class="fn-dica" id="cd-total"></span>
       <div class="fn-acoes"><button class="btn-new" onclick="openNovoCliente()">+ Novo cliente</button></div>
     </div>
-    <div class="sv-r" id="cd-resumo"></div>
     <div id="clientes-list"></div>
   </div>
 
