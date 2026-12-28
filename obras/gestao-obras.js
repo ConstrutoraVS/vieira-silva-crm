@@ -2392,8 +2392,7 @@ async function pdfRdo() {
     const pdf = await montarPdfRdo({
       jsPDF, fotos, r: { ...bruto, ...out },
       obra: { nome: o.nome, cliente: clienteDaObra(o), endereco: o.endereco || "", responsavel: o.responsavelNome || nomeUsuario(o.responsavelUid) || "", inicioPrev: o.inicioPrev, fimPrev: o.fimPrev, demo: !!o.demo },
-      situacao: { rascunho: "Rascunho", enviado: "Aguardando aprovação", aprovado: `Aprovado${bruto.aprovadoEm ? " em " + fmtDataHora(bruto.aprovadoEm) : ""}`, cancelado: "CANCELADO" }[bruto.status] || "",
-      fmt: { data: fmtData, num: fmtNum, pct: fmtPct, condicao: c => CONDICAO[c] || "Não informada", movimento: t => MOV_EQUIP[t] || t }
+      fmt: { data: fmtData, num: fmtNum, pct: fmtPct, condicao: c => CONDICAO[c] || "Não informada" }
     });
     pdf.save(`RDO ${o.nome} ${fmtData(bruto.data).replace(/\//g, "-")}.pdf`.replace(/[\\/:*?"<>|]/g, " "));
   } catch (e) { console.error(e); toast(erroMsg(e)); }
