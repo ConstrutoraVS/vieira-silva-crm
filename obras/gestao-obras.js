@@ -43,7 +43,6 @@ const CLIMA = ["Bom", "Nublado", "Chuva fraca", "Chuva forte", "Impraticável"];
 const CONDICAO = { praticavel: "Praticável", parcial: "Parcialmente praticável", impraticavel: "Impraticável" };
 const FUNCOES = ["Mestre de obras", "Encarregado", "Pedreiro", "Servente", "Carpinteiro", "Armador", "Eletricista", "Encanador", "Pintor", "Gesseiro", "Azulejista"];
 const STATUS_RDO = { rascunho: "Rascunho", enviado: "Enviado", aprovado: "Aprovado", cancelado: "Cancelado" };
-const DIAS_VENCIMENTO = 7;
 const LOTE_IMPORT = 10;     // itens por gravação (limite de consultas das regras do Firestore)
 const MAX_ATIV_RDO = 100;   // atividades vinculadas por RDO (limite de 500 gravações por transação)
 
@@ -1758,10 +1757,10 @@ export function rdosPorTarefa(rdos, tarefas, seg) {
   }
   return { por, soltos };
 }
-function fecharSemana() {
+function fecharSemana(semana) {
   // na segunda-feira o que se fecha é a semana que acabou
   const hoje = hojeISO(), seg = segundaDe(hoje) === hoje ? somaDias(hoje, -7) : segundaDe(hoje);
-  S.semana = { seg, novos: new Map(), antes: new Map(), extras: new Set() };
+  S.semana = { seg: semana || seg, novos: new Map(), antes: new Map(), extras: new Set() };
   desenharSemana();
 }
 const podeFechar = t => (t.modo || "manual") !== "producao" || Number(t.qtdPrevista) > 0;
@@ -2611,127 +2610,120 @@ function criterioAvanco(c) {
     ? { rotulo: "Avanço físico ponderado", valor: c.ponderado, criterio: `Critério: soma de (peso × avanço) ÷ soma dos pesos das ${c.total} tarefas. Em tarefas por produção, avanço = executado ÷ previsto (limitado a 100%).` }
     : { rotulo: "Média simples do avanço das tarefas", valor: c.mediaSimples, criterio: `Não é avanço físico ponderado: ${c.semPeso} de ${c.total} tarefa(s) sem peso. Cada tarefa conta igual, independentemente do tamanho. Defina pesos (ex.: valor orçado) em todas as tarefas para ver o avanço físico.` };
 }
+/** Previsto (pelos prazos) e feito (pelos avanços lançados), dia a dia. Os dois usam a mesma conta do Cronograma. Puro — testado separadamente. */
 export function serieEvolucao(tarefas, eventos, hoje = hojeISO()) {
-  const ids = new Set(tarefas.map(t => t.id)), N = tarefas.length;
-  if (!N) return [];
-  const pesos = new Map(tarefas.map(t => [t.id, Number(t.peso) || 0]));
-  const ponderado = tarefas.every(t => Number(t.peso) > 0);
-  const somaP = [...pesos.values()].reduce((a, b) => a + b, 0);
-  const ev = eventos.filter(e => ids.has(e.itemId) && e.dataRef <= hoje).sort((a, b) => a.dataRef.localeCompare(b.dataRef) || (a.ord || 0) - (b.ord || 0));
-  const fins = tarefas.map(t => t.fimPrev).filter(Boolean).sort();
-  const datas = [...new Set([...ev.map(e => e.dataRef), ...fins, hoje])].sort();
-  const inicio = minData([...tarefas.map(t => t.inicioPrev), ev[0]?.dataRef, datas[0]]);
-  const est = new Map(); let k = 0;
-  const pts = [];
-  const ponto = (d, atual) => {
-    let conc = 0, s = 0, sp = 0;
-    for (const t of tarefas) { const av = atual ? (t.calc.avanco ?? 0) : (est.get(t.id) || 0); if (av >= 100 - 1e-9) conc++; s += av; sp += (pesos.get(t.id) || 0) * av; }
-    const prev = fins.filter(f => f <= d).length / N * 100;
-    return { data: d, previsto: prev, concluidas: conc / N * 100, avanco: ponderado ? sp / somaP : s / N };
-  };
-  if (inicio) pts.push({ data: somaDias(inicio, -1), previsto: 0, concluidas: 0, avanco: 0 });
-  for (const d of datas) {
+  if (!tarefas.length) return [];
+  const ids = new Set(tarefas.map(t => t.id)), comPeso = tarefas.every(t => Number(t.peso) > 0), peso = t => comPeso ? Number(t.peso) : 1;
+  const total = tarefas.reduce((s, t) => s + peso(t), 0), est = new Map();
+  const ev = eventos.filter(e => ids.has(e.itemId) && e.dataRef && e.dataRef <= hoje).sort((a, b) => a.dataRef.localeCompare(b.dataRef) || (a.ord || 0) - (b.ord || 0));
+  const prazos = tarefas.flatMap(t => [t.inicioPrev, t.fimPrev]).filter(Boolean).sort();
+  const ini = [prazos[0], ev[0]?.dataRef, hoje].filter(Boolean).sort()[0], fim = [prazos[prazos.length - 1], hoje].filter(Boolean).sort().pop();
+  const datas = new Set([ini, ...ev.map(e => e.dataRef), hoje, fim]);
+  const passo = Math.max(1, Math.round(diasEntre(ini, fim) / 60));
+  for (let d = ini; d < fim; d = somaDias(d, passo)) datas.add(d);
+  let k = 0;
+  const marcos = new Set([...ev.map(e => e.dataRef), hoje]);
+  const pts = [{ data: somaDias(ini, -1), previsto: previstoAte(tarefas, somaDias(ini, -1)), feito: 0 }, ...[...datas].sort().map(d => {
     while (k < ev.length && ev[k].dataRef <= d) { est.set(ev[k].itemId, ev[k].depois); k++; }
-    pts.push(ponto(d, d === hoje));
-  }
-  return pts.filter(p => p.data <= maxData([hoje, ...fins]));
-}
-function graficoEvolucao(pts, rotuloAvanco) {
-  if (pts.length < 2) return `<div class="go-muted">Ainda não há registros de avanço suficientes para a curva.</div>`;
-  const W = 760, H = 260, L = 40, Rr = 120, T = 14, B = 28;
-  const t0 = new Date(pts[0].data + "T12:00").getTime(), t1 = new Date(pts[pts.length - 1].data + "T12:00").getTime();
-  const x = d => L + (new Date(d + "T12:00").getTime() - t0) / Math.max(1, t1 - t0) * (W - L - Rr);
-  const y = v => T + (100 - v) / 100 * (H - T - B);
-  const SER = [["previsto", "Previsto (término)", "#3A4060", "5 4"], ["concluidas", "Tarefas concluídas", "#1D9E75", ""], ["avanco", rotuloAvanco, "#2C74DD", ""]];
-  const path = k => pts.map((p, i) => `${i ? "L" : "M"}${x(p.data).toFixed(1)},${y(p[k]).toFixed(1)}`).join("");
-  const ult = pts[pts.length - 1];
-  const hojeX = x(hojeISO());
-  const meses = []; { const d = new Date(t0); d.setDate(1); d.setMonth(d.getMonth() + 1); while (d.getTime() <= t1) { meses.push(hojeISO(d)); d.setMonth(d.getMonth() + 1); } }
-  const labels = SER.map(([k, n]) => ({ k, n, y: y(ult[k]) })).sort((a, b) => a.y - b.y);
-  for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 14) labels[i].y = labels[i - 1].y + 14;
-  return `<div class="go-graf" data-pts='${esc(JSON.stringify(pts))}'>
-    <div class="go-leg">${SER.map(([, n, c, d]) => `<span><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="${c}" stroke-width="2" ${d ? `stroke-dasharray="${d}"` : ""}/></svg>${esc(n)}</span>`).join("")}</div>
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolução da execução ao longo do tempo">
-      ${[0, 25, 50, 75, 100].map(v => `<line x1="${L}" x2="${W - Rr}" y1="${y(v)}" y2="${y(v)}" stroke="#E6EBF2"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" class="go-ax">${v}%</text>`).join("")}
-      ${meses.map(m => `<text x="${x(m)}" y="${H - 8}" text-anchor="middle" class="go-ax">${m.slice(5, 7)}/${m.slice(2, 4)}</text>`).join("")}
-      ${hojeX <= W - Rr ? `<line x1="${hojeX}" x2="${hojeX}" y1="${T}" y2="${H - B}" stroke="#C8D2E0" stroke-dasharray="2 3"/><text x="${hojeX}" y="${T - 3}" text-anchor="middle" class="go-ax">hoje</text>` : ""}
-      ${SER.map(([k, , c, d]) => `<path d="${path(k)}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" ${d ? `stroke-dasharray="${d}"` : ""}/>`).join("")}
-      ${labels.map(l => `<text x="${W - Rr + 6}" y="${l.y + 4}" class="go-lab">${fmtPct(ult[l.k])} ${esc(l.n.split(" ")[0].replace("(", ""))}</text>`).join("")}
-      <line class="go-cross" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="#535A77" stroke-width="1" style="display:none"/>
-      <rect x="${L}" y="${T}" width="${W - L - Rr}" height="${H - T - B}" fill="transparent" class="go-hit"/>
-    </svg><div class="go-tip" style="display:none"></div></div>`;
-}
-function ligarGrafico(el) {
-  if (!el) return;
-  const pts = JSON.parse(el.dataset.pts), svg = el.querySelector("svg"), cross = el.querySelector(".go-cross"), tip = el.querySelector(".go-tip");
-  const W = 760, L = 40, Rr = 120;
-  const t0 = new Date(pts[0].data + "T12:00").getTime(), t1 = new Date(pts[pts.length - 1].data + "T12:00").getTime();
-  el.querySelector(".go-hit").addEventListener("mousemove", ev => {
-    const r = svg.getBoundingClientRect(), vx = (ev.clientX - r.left) / r.width * W;
-    const t = t0 + (vx - L) / (W - L - Rr) * (t1 - t0);
-    let p = pts[0]; for (const q of pts) if (new Date(q.data + "T12:00").getTime() <= t) p = q;
-    const px = L + (new Date(p.data + "T12:00").getTime() - t0) / Math.max(1, t1 - t0) * (W - L - Rr);
-    cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.style.display = "";
-    tip.style.display = "block"; tip.style.left = Math.min(r.width - 170, Math.max(0, px / W * r.width + 10)) + "px";
-    tip.innerHTML = `<b>${fmtData(p.data)}</b><br>Previsto: ${fmtPct(p.previsto)}<br>Concluídas: ${fmtPct(p.concluidas)}<br>Avanço: ${fmtPct(p.avanco)}`;
+    const feito = d > hoje ? null : tarefas.reduce((s, t) => s + peso(t) * (d === hoje ? t.calc.avanco ?? 0 : est.get(t.id) || 0), 0) / total;
+    return { data: d, previsto: previstoAte(tarefas, d), feito };
+  })];
+  // entre um lançamento e outro a obra andou aos poucos: liga os pontos em vez de desenhar degraus
+  let a = 0;
+  pts.forEach((p, i) => {
+    if (!marcos.has(p.data)) return;
+    for (let j = a + 1; j < i; j++) pts[j].feito = pts[a].feito + (p.feito - pts[a].feito) * diasEntre(pts[a].data, pts[j].data) / diasEntre(pts[a].data, p.data);
+    a = i;
   });
-  el.querySelector(".go-hit").addEventListener("mouseleave", () => { cross.style.display = "none"; tip.style.display = "none"; });
+  return pts;
+}
+function desenharCurva(el, pts) {
+  const feitos = pts.filter(p => p.feito != null), prev = pts.filter(p => p.previsto != null);
+  if (diasEntre(pts[0].data, pts[pts.length - 1].data) < 2) { el.innerHTML = `<p class="ob-nada">A curva aparece quando houver prazos ou avanço lançado.</p>`; return; }
+  const W = Math.max(280, el.clientWidth || 600), H = 230, L = 38, D = 14, T = 20, B = 26, ini = pts[0].data, total = diasEntre(ini, pts[pts.length - 1].data);
+  const x = d => L + diasEntre(ini, d) / total * (W - L - D), y = v => T + (100 - v) / 100 * (H - T - B);
+  const linha = (l, k) => l.map((p, i) => `${i ? "L" : "M"}${x(p.data).toFixed(1)},${y(p[k]).toFixed(1)}`).join("");
+  const agora = feitos[feitos.length - 1], n = Math.max(2, Math.floor((W - L - D) / 90)), marcas = Array.from({ length: n + 1 }, (_, i) => somaDias(ini, Math.round(total * i / n)));
+  el.innerHTML = `<div class="pc-g"><svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Feito ${fmtPct(Math.round(agora.feito))}${prev.length ? `, previsto para hoje ${fmtPct(Math.round(prev.find(p => p.data === agora.data).previsto))}` : ""}">
+    ${[0, 50, 100].map(v => `<line x1="${L}" x2="${W - D}" y1="${y(v)}" y2="${y(v)}" stroke="#E6EBF2"/><text x="${L - 7}" y="${y(v) + 4}" text-anchor="end">${v}%</text>`).join("")}
+    ${marcas.map((d, i) => `<text x="${x(d)}" y="${H - 7}" text-anchor="${i === 0 ? "start" : i === n ? "end" : "middle"}">${fmtData(d).slice(0, 5)}</text>`).join("")}
+    <line x1="${x(agora.data)}" x2="${x(agora.data)}" y1="${T}" y2="${y(0)}" stroke="#9AA6BF"/><text x="${Math.min(W - 24, Math.max(L + 12, x(agora.data)))}" y="${T - 7}" text-anchor="middle">hoje</text>
+    <path d="${linha(prev, "previsto")}" fill="none" stroke="#7C869E" stroke-width="2" stroke-dasharray="5 4"/>
+    <path d="${linha(feitos, "feito")}L${x(agora.data)},${y(0)}L${x(ini)},${y(0)}Z" fill="#2C74DD" opacity=".1"/>
+    <path d="${linha(feitos, "feito")}" fill="none" stroke="#2C74DD" stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="${x(agora.data)}" cy="${y(agora.feito)}" r="5" fill="#2C74DD" stroke="#fff" stroke-width="2"/>
+    <line class="pc-c" y1="${T}" y2="${y(0)}" stroke="#535A77" visibility="hidden"/></svg><div class="go-tip" hidden></div></div>
+    <div class="pc-l"><span><i></i>Feito</span>${prev.length ? `<span><i class="p"></i>Previsto pelos prazos</span>` : ""}</div>`;
+  const svg = el.querySelector("svg"), dica = el.querySelector(".go-tip"), cruz = el.querySelector(".pc-c");
+  svg.addEventListener("pointermove", e => {
+    const r = svg.getBoundingClientRect(), dia = (e.clientX - r.left) / r.width * W;
+    const p = pts.reduce((a, b) => Math.abs(x(b.data) - dia) < Math.abs(x(a.data) - dia) ? b : a), px = x(p.data);
+    cruz.setAttribute("x1", px); cruz.setAttribute("x2", px); cruz.setAttribute("visibility", "visible");
+    dica.hidden = false; dica.innerHTML = `<b>${fmtData(p.data)}</b>${p.feito == null ? "" : `<br>Feito: ${fmtPct(Math.round(p.feito))}`}${p.previsto == null ? "" : `<br>Previsto: ${fmtPct(Math.round(p.previsto))}`}`;
+    dica.style.left = Math.max(0, Math.min(r.width - 130, px / W * r.width + (px > W / 2 ? -135 : 12))) + "px";
+  });
+  svg.addEventListener("pointerleave", () => { dica.hidden = true; cruz.setAttribute("visibility", "hidden"); });
 }
 
+const nomeEtapa = d => d.descricao === d.descricao.toUpperCase() ? d.descricao.charAt(0) + d.descricao.slice(1).toLowerCase() : d.descricao;
 function renderPainel() {
-  const M = S.modelo, c = M.cons, P = pode(), hoje = hojeISO();
-  const crit = criterioAvanco(c);
-  const etapas = M.raiz.map(id => M.der.get(id));
-  const venc = M.tarefas.filter(t => t.fimPrev && t.fimPrev >= hoje && t.fimPrev <= somaDias(hoje, DIAS_VENCIMENTO) && t.situacao !== "concluida").sort((a, b) => a.fimPrev.localeCompare(b.fimPrev));
-  const atras = M.tarefas.filter(t => t.atrasada).sort((a, b) => a.fimPrev.localeCompare(b.fimPrev));
-  const pend = S.rdos.filter(r => r.status === "enviado");
+  const M = S.modelo, c = M.cons, P = pode(), hoje = hojeISO(), o = obraAtual(), base = `#acompanhamento/${encodeURIComponent(S.obraId)}`;
+  const vaz = `<div class="obra-vazio"><h3>Esta obra ainda não tem cronograma</h3><p>${P.gerir ? "Crie ou importe as tarefas para ver o andamento aqui." : "O andamento aparece aqui quando as tarefas forem cadastradas."}</p>${P.gerir ? `<div class="cg-vz"><a class="btn-new" href="${base}/tarefas">Abrir o Cronograma</a></div>` : ""}</div>`;
+  const feito = Math.round(c.ponderado ?? c.mediaSimples ?? 0), pr = c.total ? previstoAte(M.tarefas, hoje) : null, prev = pr == null ? null : Math.round(pr), dif = prev == null ? null : feito - prev;
+  const atras = M.tarefas.filter(t => t.atrasada).sort((a, b) => a.fimPrev.localeCompare(b.fimPrev)), semana = M.tarefas.filter(t => !t.atrasada && daSemana(t, hoje)).sort((a, b) => a.fimPrev.localeCompare(b.fimPrev));
+  const fimObra = o.fimPrev || M.tarefas.map(t => t.fimPrev).filter(Boolean).sort().pop() || null, falta = fimObra ? diasEntre(hoje, fimObra) : null;
+  const pend = S.rdos.filter(r => r.status === "enviado"), semPrazo = M.tarefas.filter(t => !t.inicioPrev || !t.fimPrev).length;
+  const rdos = S.rdos.filter(r => r.status !== "cancelado").slice(0, 4), fotos = S.rdos.filter(r => r.status !== "cancelado").flatMap(r => (r.fotos || []).filter(f => f.thumb).map(f => ({ ...f, rdo: r.id }))).slice(0, 4);
+  const rota = id => `#rdo/${encodeURIComponent(S.obraId)}/rdo/${encodeURIComponent(id)}`, dias = n => `${n} ${n === 1 ? "dia" : "dias"}`;
+  const avisos = [
+    pend.length && P.gerir ? `<a class="po-a" href="${pend.length === 1 ? rota(pend[0].id) : raizCliente()}"><b>${pend.length === 1 ? `RDO de ${fmtData(pend[0].data).slice(0, 5)} esperando aprovação` : `${pend.length} RDOs esperando aprovação`}</b><span>${pend.length === 1 ? "Conferir" : "Ver"}</span></a>` : "",
+    semPrazo && P.gerir ? `<a class="po-a" href="${base}/tarefas"><b>${semPrazo === 1 ? "1 tarefa sem prazo" : `${semPrazo} tarefas sem prazo`}: não dá para comparar com o previsto</b><span>Completar</span></a>` : "",
+    c.semPrevisto && P.gerir ? `<a class="po-a" href="${base}/tarefas"><b>${c.semPrevisto === 1 ? "1 tarefa sem a quantidade total" : `${c.semPrevisto} tarefas sem a quantidade total`}: o avanço fica em 0%</b><span>Completar</span></a>` : ""
+  ].join("");
+  const tarefa = t => `<button class="po-t" onclick="GO.abrirItem('${esc(t.id)}')"><span><b>${esc(t.descricao)}</b><small class="${t.atrasada ? "r" : ""}">${t.atrasada ? `Atrasada há ${dias(diasEntre(t.fimPrev, hoje))}` : `Até ${fmtData(t.fimPrev).slice(0, 5)}`}</small></span>${barra(t.calc.avanco)}<em>${fmtPct(Math.round(t.calc.avanco ?? 0))}</em></button>`;
+  const agora = [...atras, ...semana];
   const porUn = new Map();
-  for (const t of M.tarefas) if (t.modo === "producao") {
-    const u = t.unidade || "(sem unidade)"; const g = porUn.get(u) || { prev: 0, exe: 0, n: 0, acima: 0 };
-    g.prev += Number(t.qtdPrevista) || 0; g.exe += Number(t.qtdExecutada) || 0; g.n++; if (t.calc.acima) g.acima++; porUn.set(u, g);
-  }
-  const base = `#acompanhamento/${encodeURIComponent(S.obraId)}`;
-  const listaT = arr => arr.length ? `<div class="go-mini">${arr.slice(0, 8).map(t => `<div onclick="GO.abrirItem('${esc(t.id)}')"><span><b>${esc(t.codigo)}</b> ${esc(t.descricao)}</span><span>${fmtData(t.fimPrev)} · ${fmtPct(t.calc.avanco)}</span></div>`).join("")}${arr.length > 8 ? `<div class="go-muted">+ ${arr.length - 8} outras</div>` : ""}</div>` : `<div class="go-muted">Nenhuma.</div>`;
-  $("obra-corpo").innerHTML = !c.total ? `<div class="obra-vazio"><div class="obra-vazio-ic">📋</div><h3>Sem tarefas cadastradas</h3><p>Traga as tarefas do orçamento em <a href="${base}/tarefas">Cronograma</a> para ver os indicadores.</p></div>` : `
-  <div class="go-kpis">
-    <div class="go-kpi"><span>Total de tarefas</span><b>${c.total}</b></div>
-    <div class="go-kpi"><span>Não iniciadas</span><b>${c.nao_iniciada}</b></div>
-    <div class="go-kpi"><span>Em andamento</span><b>${c.em_andamento}</b></div>
-    <div class="go-kpi"><span>Concluídas</span><b>${c.concluida}</b></div>
-    <div class="go-kpi go-kpi-alerta"><span>Atrasadas</span><b>${c.atrasadas}</b></div>
+  for (const t of M.tarefas) if (t.modo === "producao") { const u = t.unidade || "sem unidade", g = porUn.get(u) || { prev: 0, exe: 0, n: 0 }; g.prev += Number(t.qtdPrevista) || 0; g.exe += Number(t.qtdExecutada) || 0; g.n++; porUn.set(u, g); }
+  const etapa = d => { const v = d.cons.ponderado ?? d.cons.mediaSimples ?? 0, p = previstoAte(d.tarefas, hoje); return `<button class="go-etapa po-e" onclick="location.hash='${base}/tarefas';GO.verEtapa('${esc(d.id)}')">
+      <span><b>${esc(nomeEtapa(d))}</b>${d.cons.atrasadas ? `<small class="r">${d.cons.atrasadas} ${d.cons.atrasadas === 1 ? "atrasada" : "atrasadas"}</small>` : v >= 100 ? `<small class="ok">Concluída</small>` : ""}</span>
+      <span class="po-b"><i style="width:${v}%"></i>${p != null && p > 0 && p < 100 && v < 100 ? `<u style="left:${p}%" title="Previsto para hoje: ${fmtPct(Math.round(p))}"></u>` : ""}</span><em>${fmtPct(Math.round(v))}</em></button>`; };
+  const diario = `<section class="go-sec"><div class="po-h"><h3>Últimos dias na obra</h3><a href="${raizCliente()}">Ver RDOs</a></div>
+      ${rdos.map(r => { const g = (r.maoDeObra || []).reduce((s, m) => s + (Number(m.qtd) || 0), 0); return `<a class="po-d" href="${rota(r.id)}"><b>${fmtData(r.data).slice(0, 5)}</b><span>${esc((r.atividades || []).map(a => a.descricao).filter(Boolean).join(" · ") || "Nenhuma atividade informada")}<small>${g} ${g === 1 ? "pessoa" : "pessoas"}${r.status === "aprovado" ? "" : r.status === "enviado" ? " · esperando aprovação" : " · rascunho"}</small></span></a>`; }).join("") || `<p class="ob-nada">Nenhum RDO ainda.</p>`}
+      ${fotos.length ? `<div class="po-f">${fotos.map(f => `<a href="${rota(f.rdo)}" title="${esc(f.legenda || `Foto de ${fmtData(f.rdo)}`)}"><img src="${esc(f.thumb)}" alt="${esc(f.legenda || `Foto de ${fmtData(f.rdo)}`)}" loading="lazy"></a>`).join("")}</div>` : ""}</section>`;
+  $("obra-corpo").innerHTML = !c.total ? `${vaz}${rdos.length ? diario : ""}` : `
+  <div class="po-top">
+    <div class="po-hero"><div><b>${fmtPct(feito)}</b><span>da obra pronta</span></div>
+      <div class="po-hb"><i style="width:${feito}%"></i>${prev != null ? `<u style="left:${prev}%"></u>` : ""}</div>
+      <p>${dif == null ? "Complete os prazos das tarefas para comparar com o previsto." : `Previsto para hoje: ${fmtPct(prev)}. <strong>${feito >= 100 ? "Obra concluída." : dif < 0 ? `Está ${-dif} ${dif === -1 ? "ponto" : "pontos"} atrás.` : dif === 0 ? "Está em dia." : `Está ${dif} ${dif === 1 ? "ponto" : "pontos"} à frente.`}</strong>`}</p></div>
+    <a class="ob-q ${atras.length ? "r" : ""}" href="${base}/tarefas"><b>${atras.length}</b><span>${atras.length === 1 ? "tarefa atrasada" : "tarefas atrasadas"}</span></a>
+    <div class="ob-q"><b>${c.concluida}<small> de ${c.total}</small></b><span>tarefas concluídas</span></div>
+    <div class="ob-q"><b>${fimObra ? fmtData(fimObra).slice(0, 5) : "—"}</b><span>${falta == null ? "término não informado" : falta > 0 ? `término previsto, ${falta === 1 ? "falta 1 dia" : `faltam ${falta} dias`}` : falta === 0 ? "término previsto, é hoje" : feito >= 100 ? "término previsto" : `término previsto, passou ${dias(-falta)}`}</span></div>
   </div>
-  <div class="go-cols">
-    <section class="go-sec go-indic"><div class="go-indic-v" style="--p:${Number(c.pctConcluidas) || 0}">${fmtPct(c.pctConcluidas)}</div><div><b>Tarefas concluídas</b><div class="go-dica">${c.concluida} de ${c.total} tarefas com 100%. Conta quantidade de tarefas, não o tamanho delas.</div></div></section>
-    <section class="go-sec go-indic"><div class="go-indic-v ${c.ponderado == null ? "go-indic-simples" : ""}" style="--p:${Number(crit.valor) || 0}">${fmtPct(crit.valor)}</div><div><b>${crit.rotulo}</b><div class="go-dica">${esc(crit.criterio)}</div></div></section>
+  <div class="po-as"><span id="pn-sem"></span>${avisos}</div>
+  <div class="go-cols po-c">
+    <div><section class="go-sec"><h3>Previsto e feito</h3><div id="pn-graf"><p class="ob-nada">Carregando…</p></div></section>
+    <section class="go-sec"><div class="po-h"><h3>Agora na obra</h3><a href="${base}/tarefas">Ver cronograma</a></div>${agora.slice(0, 7).map(tarefa).join("") || `<p class="ob-nada">Nenhuma tarefa atrasada nem prevista para esta semana.</p>`}${agora.length > 7 ? `<p class="ob-nada">E mais ${agora.length - 7} no Cronograma.</p>` : ""}</section></div>
+    <div><section class="go-sec"><h3>Etapas</h3>${M.raiz.map(id => M.der.get(id)).map(d => d.tipo === "tarefa" ? tarefa(d) : etapa(d)).join("")}${prev != null ? `<div class="pc-l"><span><i class="u"></i>Onde deveria estar hoje</span></div>` : ""}</section>
+    ${diario}</div>
   </div>
-  ${c.semPrevisto ? `<div class="go-alerta-box">⚠️ ${c.semPrevisto} tarefa(s) por produção sem quantidade prevista — o avanço delas não pode ser calculado e entra como 0%.</div>` : ""}
-  <section class="go-sec"><h3>Evolução da execução</h3><div id="pn-graf"><div class="go-muted">Carregando…</div></div>
-    <div class="go-dica">Previsto = % de tarefas com término previsto até a data. A curva de avanço usa ${c.ponderado != null ? "os pesos atuais das tarefas" : "a média simples (sem pesos)"} e é reconstruída a partir dos lançamentos registrados no sistema.</div></section>
-  <div class="go-cols">
-    <section class="go-sec"><h3>Avanço por etapa</h3>${etapas.map(e => { const ce = e.cons, cr = criterioAvanco(ce); return `<div class="go-etapa" onclick="location.hash='${base}/tarefas';GO.verEtapa('${esc(e.id)}')">
-      <div class="go-etapa-t"><b>${esc(e.codigo)}</b> ${esc(e.descricao)}</div>
-      <div class="go-etapa-b">${barra(ce.total ? cr.valor : 0)}<span class="go-pct">${ce.total ? fmtPct(cr.valor) + (ce.ponderado == null ? "*" : "") : "—"}</span></div>
-      <div class="go-muted">${ce.concluida}/${ce.total} concluídas${ce.atrasadas ? ` · <span class="go-chip c-atraso">${ce.atrasadas} atrasada(s)</span>` : ""}</div></div>`; }).join("")}
-      ${etapas.some(e => e.cons.total && e.cons.ponderado == null) ? `<div class="go-dica">* média simples (há tarefas sem peso na etapa).</div>` : ""}</section>
-    <section class="go-sec"><h3>Produção por unidade</h3>${porUn.size ? `<table class="go-tab"><thead><tr><th>Unidade</th><th>Tarefas</th><th>Executado</th><th>Previsto</th><th>%</th></tr></thead><tbody>${[...porUn].map(([u, g]) => `<tr><td>${esc(u)}</td><td>${g.n}</td><td>${fmtNum(g.exe)}</td><td>${fmtNum(g.prev)}</td><td>${g.prev > 0 ? fmtPct(g.exe / g.prev * 100) : "—"}${g.acima ? ` <span class="go-alerta" title="${g.acima} tarefa(s) acima do previsto">▲${g.acima}</span>` : ""}</td></tr>`).join("")}</tbody></table>
-      <div class="go-dica">Quantidades de unidades diferentes (m², m³, kg…) não são somadas entre si.</div>` : `<div class="go-muted">Nenhuma tarefa acompanhada por produção.</div>`}</section>
-  </div>
-  <div class="go-cols">
-    <section class="go-sec"><h3>Vencem nos próximos ${DIAS_VENCIMENTO} dias <span class="go-muted">(${venc.length})</span></h3>${listaT(venc)}</section>
-    <section class="go-sec"><h3>Atrasadas <span class="go-muted">(${atras.length})</span></h3>${listaT(atras)}</section>
-  </div>
-  ${pend.length ? `<section class="go-sec"><h3>RDOs aguardando aprovação <span class="go-muted">(${pend.length})</span></h3><div class="go-mini">${pend.map(r => `<div onclick="location.hash='#rdo/${encodeURIComponent(S.obraId)}/rdo/${r.id}'"><span>${fmtData(r.data)} · ${esc(r.autorNome || "")}</span><span>${(r.atividades || []).length} atividade(s)</span></div>`).join("")}</div></section>` : ""}
-  ${P.gerir ? `<section class="go-sec"><h3>Conferência</h3><div class="go-dica">Recalcula a quantidade executada de cada tarefa a partir dos lançamentos (RDOs, estornos e ajustes) e aponta diferenças.</div><button class="btn-sm" onclick="GO.conferir(this)">Conferir acumulados</button><div id="pn-conf"></div></section>` : ""}`;
-  if (c.total) carregarSerie(crit.rotulo);
+  <details class="go-sec po-m"><summary>Mais detalhes</summary>
+    ${c.ponderado == null ? `<p>O avanço é a média simples das tarefas, porque ${c.semPeso === 1 ? "1 tarefa está" : `${c.semPeso} tarefas estão`} sem valor. Com o valor em todas, as maiores contam mais.</p>` : `<p>O avanço considera o valor de cada tarefa: as maiores contam mais.</p>`}
+    ${porUn.size ? `<table class="go-tab"><thead><tr><th>Quantidades</th><th>Tarefas</th><th>Feito</th><th>Total</th></tr></thead><tbody>${[...porUn].map(([u, g]) => `<tr><td>${esc(u)}</td><td>${g.n}</td><td>${fmtNum(g.exe)}</td><td>${fmtNum(g.prev)}</td></tr>`).join("")}</tbody></table>` : ""}
+    ${P.gerir ? `<button class="btn-sm" onclick="GO.conferir(this)">Conferir as quantidades lançadas</button><div id="pn-conf"></div>` : ""}</details>`;
+  if (c.total) carregarSerie();
 }
-async function carregarSerie(rotulo) {
+async function carregarSerie() {
   const alvo = $("pn-graf");
   try {
     const snap = await getDocs(COL("serie"));
     const ev = snap.docs.map((d, i) => ({ ...d.data(), ord: tsData(d.data().em)?.getTime() || i }));
-    if (!$("pn-graf")) return;
-    alvo.innerHTML = graficoEvolucao(serieEvolucao(S.modelo.tarefas, ev), rotulo);
-    ligarGrafico(alvo.querySelector(".go-graf"));
+    if (!alvo.isConnected) return;
+    desenharCurva(alvo, serieEvolucao(S.modelo.tarefas, ev));
+    // semana passada teve obra e ninguém lançou avanço de lá para cá
+    const seg = somaDias(segundaDe(hojeISO()), -7), dom = somaDias(seg, 6);
+    const houve = S.rdos.some(r => r.status !== "cancelado" && r.data >= seg && r.data <= dom) || S.modelo.tarefas.some(t => daSemana(t, seg));
+    if (pode().gerir && obraAtual()?.situacao === "em_andamento" && houve && !ev.some(e => e.dataRef >= seg))
+      $("pn-sem").innerHTML = `<button class="po-a" onclick="GO.fecharSemana('${seg}')"><b>Falta fechar a semana de ${fmtData(seg).slice(0, 5)} a ${fmtData(dom).slice(0, 5)}</b><span>Fechar a semana</span></button>`;
   } catch (e) { alvo.textContent = erroMsg(e); }
 }
 async function conferir(btn) {
@@ -3349,7 +3341,7 @@ async function roboWhatsapp() {
 }
 window.GO = {
   fecharModal, roboWhatsapp, novaObra, tirarObra, trazerObra, migrarLegadas, criarDemo, apagarDemo,
-  abrirItem, excluirItem, mover, ajustarProducao, fecharSemana, anexarItem, removerAnexoItem, carregarHistItem, baixarArquivo,
+  abrirItem, excluirItem, mover, ajustarProducao, fecharSemana: s => fecharSemana(s), anexarItem, removerAnexoItem, carregarHistItem, baixarArquivo,
   alternar: id => { S.ui.abertos.has(id) ? S.ui.abertos.delete(id) : S.ui.abertos.add(id); renderLinhas(); },
   expandir: tudo => { S.ui.abertos = tudo ? new Set(S.itens.filter(i => i.tipo !== "tarefa").map(i => i.id)) : new Set(); renderLinhas(); },
   visaoTarefas: v => { S.ui.visao = v; renderTarefas(); },
@@ -3376,7 +3368,7 @@ function injetarCss() {
   if ($("go-css")) return;
   const s = document.createElement("style"); s.id = "go-css";
   s.textContent = `
-.go-sec h3,.go-kpi b,.go-indic-v,.go-rdo-titulo{font-family:Sora,Archivo,sans-serif;letter-spacing:-.015em}
+.go-sec h3,.go-rdo-titulo{font-family:Sora,Archivo,sans-serif;letter-spacing:-.015em}
 .go-chip.go-wa{background:#E7F8EE;color:#11684D}
 .go-robo-obras{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px}.go-robo-obras label{display:flex;align-items:center;gap:5px;cursor:pointer}
 .go-robo-c{margin-bottom:10px}
@@ -3487,23 +3479,23 @@ details.go-box summary{cursor:pointer}
 .go-hist-h{color:#3A4060}.go-hist ul{margin:3px 0 0 16px;color:#535A77}.go-hist s{color:#737A94}
 .go-sub{font-size:11px;font-weight:800;color:#5D6480;text-transform:uppercase;margin:8px 0 4px}
 .go-lanc{display:flex;flex-direction:column;gap:4px;font-size:12px}.go-lanc>div{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.go-kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:12px}
-.go-kpi{background:#fff;border-radius:16px;padding:18px 20px;box-shadow:0 1px 2px rgba(33,33,79,.05),0 8px 24px -12px rgba(33,33,79,.16)}.go-kpi:first-child{background:#21214F}.go-kpi:first-child :is(span,b){color:#fff}
-.go-kpi span{display:block;font-size:11.5px;color:#5D6480;font-weight:600}.go-kpi b{font-size:34px;letter-spacing:-.03em;font-weight:800;color:var(--vs-dark);font-variant-numeric:tabular-nums}
-.go-kpi-alerta b{color:var(--vs-red)}
-.go-indic{display:flex;gap:14px;align-items:center}
-.go-indic-v{font-size:21px;font-weight:800;color:var(--vs-dark);width:104px;height:104px;flex:none;display:grid;place-items:center;border-radius:50%;background:radial-gradient(closest-side,#fff 76%,transparent 77%),conic-gradient(var(--vs-blue) calc(var(--p,0)*1%),#E3EAF5 0);font-variant-numeric:tabular-nums}
-.go-indic-simples{color:#5D6480}
+.po-top{display:grid;grid-template-columns:2fr 1fr 1fr 1.15fr;gap:16px;margin-bottom:12px}.po-hero{background:#21214F;color:#fff;border-radius:16px;padding:20px 24px;box-shadow:0 8px 24px -12px rgba(33,33,79,.4)}.po-hero>div:first-child{display:flex;align-items:baseline;gap:10px}.po-hero b{font:800 44px/1 Sora,Archivo,sans-serif;letter-spacing:-.03em}.po-hero span{font-size:15px;color:#D4EEFF}.po-hero p{margin:10px 0 0;font-size:13.5px;color:#D4EEFF}.po-hero strong{color:#fff}
+.po-hb{position:relative;height:10px;border-radius:9px;background:rgba(255,255,255,.16);margin-top:14px}.po-hb i{display:block;height:100%;border-radius:9px;background:#5B9BF3}.po-hb u{position:absolute;top:-4px;bottom:-4px;width:3px;margin-left:-1px;border-radius:2px;background:#fff}
+.po-top .ob-q{background:#fff;text-decoration:none;display:flex;flex-direction:column;justify-content:center}.po-top .ob-q span{color:#535A77}.po-top .ob-q.r b{color:#C0392B}.po-top .ob-q b small{color:#535A77}
+.po-as{display:grid;gap:8px;margin-bottom:12px}.po-as:not(:has(.po-a)){display:none}.po-as>span:empty{display:none}.po-a{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;font:inherit;font-size:14px;color:#21214F;background:#D4EEFF;border-radius:12px;padding:12px 16px;text-decoration:none;cursor:pointer}.po-a b{flex:1;font-weight:600}.po-a span{color:#1C5DBB;font-weight:700;white-space:nowrap}.po-a:hover{background:#C3E6FF}
+.po-c{align-items:start;margin-bottom:0}.po-c>div{min-width:0}.obra-vazio .cg-vz a{text-decoration:none}.obra-vazio+.go-sec{margin-top:12px}.po-h{display:flex;justify-content:space-between;align-items:baseline;gap:10px}.po-h a{font-size:13px;font-weight:600;color:#1C5DBB;text-decoration:none;white-space:nowrap}
+.po-t,.po-e.go-etapa{display:grid;grid-template-columns:minmax(0,1fr) 110px 44px;gap:12px;align-items:center;width:100%;border:0;border-bottom:1px solid #F0F2F6;background:none;font:inherit;text-align:left;padding:10px 4px;cursor:pointer;color:#21214F}.po-e.go-etapa{grid-template-columns:minmax(0,1fr) 40% 44px}.po-t:hover{background:#F7FAFF}.po-t b,.po-e b{display:block;font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.po-t small,.po-e small{font-size:12px;color:#5D6480}.po-t small.r,.po-e small.r{color:#C0392B}.po-e small.ok{color:#14654A}.po-t em,.po-e em{font-style:normal;font-weight:700;font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
+.po-b{position:relative;height:10px;border-radius:9px;background:#E3EAF5}.po-b i{display:block;height:100%;border-radius:9px;background:var(--vs-blue)}.po-b u{position:absolute;top:-3px;bottom:-3px;width:3px;margin-left:-1px;border-radius:2px;background:#21214F}
+.po-d{display:flex;gap:14px;padding:10px 4px;border-bottom:1px solid #F0F2F6;text-decoration:none;color:#21214F;font-size:13.5px}.po-d>b{white-space:nowrap}.po-d>span{min-width:0;flex:1;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.po-d small{display:block;font-size:12px;color:#5D6480}.po-d:hover{background:#F7FAFF}
+.po-f{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}.po-f img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:10px;display:block}
+.po-m summary{cursor:pointer;font-size:14px;font-weight:600;color:#434A68}.po-m p{font-size:13px;color:#535A77;margin:12px 0}.po-m .btn-sm{margin-top:12px}
+.pc-g{position:relative}.pc-g svg{display:block;width:100%;touch-action:pan-y}.pc-g text{font-size:11px;fill:#5D6480}.pc-l{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:#535A77;margin-top:8px}.pc-l span{display:flex;align-items:center;gap:7px}.pc-l i{width:20px;height:3px;border-radius:2px;background:#2C74DD}.pc-l i.p{background:repeating-linear-gradient(90deg,#7C869E 0 5px,transparent 5px 9px)}.pc-l i.u{width:3px;height:14px;background:#21214F}
+@media(max-width:900px){.po-top{grid-template-columns:repeat(3,1fr);gap:8px}.po-hero{grid-column:1/-1}.po-top .ob-q b{font-size:24px}}
+@media(max-width:600px){.po-t{grid-template-columns:minmax(0,1fr) 64px 40px}.po-e.go-etapa{grid-template-columns:minmax(0,1fr) 34% 40px}.po-t b,.po-e b{white-space:normal}.po-d>span{white-space:normal}}
 .go-etapa{padding:7px 4px;border-bottom:1px solid #F0F2F6;cursor:pointer}.go-etapa:hover{background:#F7FAFF}
-.go-etapa-t{font-size:12.5px}.go-etapa-b{display:flex;align-items:center;gap:8px;margin:3px 0}
 .go-tab{width:100%;border-collapse:collapse;font-size:12px}.go-tab th{text-align:left;background:#F4F7FB;color:#5D6480;font-weight:700;padding:5px 7px}.go-prev .go-tab th{position:sticky;top:0;z-index:1}.go-tab td{padding:5px 7px;border-bottom:1px solid #F0F2F6;vertical-align:top}
 .go-tr-erro td{background:#FFF5F5}
 .go-prev{max-height:46vh;overflow:auto;border:1px solid #EEF1F5;border-radius:8px;margin-top:8px}
-.go-mini{display:flex;flex-direction:column}.go-mini>div{display:flex;justify-content:space-between;gap:10px;padding:6px 4px;border-bottom:1px solid #F0F2F6;font-size:12.5px;cursor:pointer}.go-mini>div:hover{background:#F7FAFF}
-.go-mini>div>span:last-child{color:#5D6480;white-space:nowrap}
-.go-graf{position:relative;max-width:900px}.go-graf svg{width:100%;height:auto;display:block}
-.go-ax{font-size:10px;fill:#666D88}.go-lab{font-size:10.5px;fill:#3A4060;font-weight:700}
-.go-leg{display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:#3A4060;margin-bottom:4px}.go-leg span{display:flex;align-items:center;gap:5px;white-space:nowrap}
 .go-tip{position:absolute;top:30px;background:#fff;border:1px solid #DCE3EC;border-radius:8px;padding:6px 9px;font-size:11.5px;box-shadow:0 4px 14px rgba(0,0,0,.1);pointer-events:none;line-height:1.5}
 .go-novo-rdo{display:flex;align-items:flex-end;gap:8px}.go-novo-rdo input{width:auto}.go-novo-rdo .fl{align-self:center}
 .go-rdo-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:#fff;border-radius:12px;padding:10px 16px;box-shadow:0 1px 4px rgba(0,0,0,.08);margin-bottom:10px}
@@ -3556,14 +3548,12 @@ details.go-box summary{cursor:pointer}
 @media(max-width:820px){
   .cad-2{grid-template-columns:minmax(0,1fr)}.cad-pk{position:static;order:-1;padding:16px}.pk-n{flex-wrap:wrap}.pk-n div{flex:1 1 40%}
   .go-cols,.go-grid2,.go-grid3{grid-template-columns:1fr}.go-span2{grid-column:auto}
-  .go-kpis{grid-template-columns:repeat(2,1fr)}.go-kpis .go-kpi:first-child{grid-column:span 2}
   .go-th{display:none}
   .go-tr{grid-template-columns:1fr auto;grid-template-areas:"cod sit" "desc desc" "av av" "dt acoes";row-gap:4px}
   .go-tr>.go-cod{grid-area:cod}.go-tr>.go-desc{grid-area:desc;white-space:normal}.go-tr>.go-sitc{grid-area:sit;text-align:right}
   .go-tr>.go-av{grid-area:av}.go-tr>.go-dt:nth-child(4){grid-area:dt}.go-tr>.go-acoes-l{grid-area:acoes}
   .go-toolbar select{max-width:none;flex:1 1 45%}
   .go-linha3{grid-template-columns:1fr 70px 30px}.go-linha3>:nth-child(2){display:none}
-  .go-indic{flex-direction:column;align-items:flex-start}
 }`;
   document.head.appendChild(s);
 }
