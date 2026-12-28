@@ -309,7 +309,7 @@ function abrirObra(id) {
     S.itens = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     S.itensProntos = true;
     S.modelo = derivar(S.itens);
-    if (S.ui.inicializado !== id) { S.ui.inicializado = id; S.ui.abertos = new Set(S.modelo.raiz); S.ui.cronAbertos = null; S.ui.cronFiltro = ""; }
+    if (S.ui.inicializado !== id) { S.ui.inicializado = id; S.ui.abertos = new Set(S.modelo.raiz); S.ui.cronAbertos = null; S.ui.cronFiltro = ""; S.ui.cronEd = null; }
     if (S.aba === "rdo" && S.rdoEd) desenharRdoEditor();
     else if (S.aba === "tarefas" || S.aba === "painel" || document.querySelector("#obra-corpo .go-carregando")) desenhar();
   }, e => { console.error("itens", e); S.itensProntos = true; desenharErro(e); });
@@ -1082,14 +1082,14 @@ const trocaVisao = () => `<div class="cg-v" role="group" aria-label="Ver como">$
 function renderCronograma() {
   const M = S.modelo, u = S.ui, P = pode(), hoje = hojeISO(), o = obraAtual();
   if (!M.tarefas.length) {
-    $("obra-corpo").innerHTML = `<div class="obra-vazio"><h3>Esta obra ainda não tem cronograma</h3><p>${P.gerir ? "Escolha o arquivo do orçamento: as etapas, as tarefas e os prazos entram sozinhos." : "As tarefas aparecem aqui quando forem cadastradas."}</p>
-      ${P.gerir ? `<div class="cg-vz"><button class="btn-new" onclick="GO.trazerCronograma()">Trazer do orçamento</button><button class="btn-export" onclick="GO.visaoTarefas('lista')">Digitar as tarefas</button></div>` : ""}</div>`;
+    $("obra-corpo").innerHTML = `<div class="obra-vazio"><h3>Esta obra ainda não tem cronograma</h3><p>${P.gerir ? "Crie as etapas e as tarefas aqui mesmo, ou importe a planilha da proposta." : "As tarefas aparecem aqui quando forem cadastradas."}</p>
+      ${P.gerir ? `<div class="cg-vz"><button class="btn-new" onclick="GO.editarCronograma()">Criar aqui</button><button class="btn-export" onclick="GO.trazerCronograma()">Importar</button></div>` : ""}</div>`;
     return;
   }
   const atrasadas = M.tarefas.filter(t => t.atrasada), semana = M.tarefas.filter(t => daSemana(t, hoje));
   if (!u.cronAbertos) {   // começa aberto só no que importa agora
     const pais = t => { const r = []; for (let d = M.der.get(t.paiId); d; d = M.der.get(d.paiId)) r.push(d.id); return r; };
-    u.cronAbertos = new Set([...atrasadas, ...semana].flatMap(pais));
+    u.cronAbertos = new Set((M.tarefas.length <= 20 ? M.tarefas : [...atrasadas, ...semana]).flatMap(pais));
   }
   const filtro = u.cronFiltro === "atrasadas" ? atrasadas : u.cronFiltro === "semana" ? semana : null, ids = filtro && new Set(filtro.map(t => t.id));
   const datas = M.tarefas.flatMap(t => [t.inicioPrev, t.fimPrev]).filter(Boolean).sort();
@@ -1136,7 +1136,7 @@ function renderCronograma() {
     <div class="ob-q"><b>${fimObra ? fmtData(fimObra).slice(0, 5) : "—"}</b><span>${falta == null ? "término não informado" : falta > 0 ? `término previsto, ${falta === 1 ? "falta 1 dia" : `faltam ${falta} dias`}` : falta === 0 ? "término previsto, é hoje" : feito >= 100 ? "término previsto" : `término previsto, passou ${-falta} ${falta === -1 ? "dia" : "dias"}`}</span></div>
   </div>
   <section class="go-sec cg">
-    <div class="cg-t"><h3>${u.cronFiltro === "atrasadas" ? "Tarefas atrasadas" : u.cronFiltro === "semana" ? "Tarefas desta semana" : "Etapas e tarefas"}</h3>${filtro ? `<button class="fn-link" onclick="GO.filtroCron('')">Ver tudo</button>` : `<button class="fn-link" onclick="GO.abrirTudoCron()">${u.cronAbertos.size ? "Fechar etapas" : "Abrir etapas"}</button>`}<span class="go-flex"></span>${trocaVisao()}</div>
+    <div class="cg-t"><h3>${u.cronFiltro === "atrasadas" ? "Tarefas atrasadas" : u.cronFiltro === "semana" ? "Tarefas desta semana" : "Etapas e tarefas"}</h3>${filtro ? `<button class="fn-link" onclick="GO.filtroCron('')">Ver tudo</button>` : `<button class="fn-link" onclick="GO.abrirTudoCron()">${u.cronAbertos.size ? "Fechar etapas" : "Abrir etapas"}</button>`}<span class="go-flex"></span>${P.gerir ? `<button class="btn-export" onclick="GO.editarCronograma()">Editar cronograma</button>` : ""}${trocaVisao()}</div>
     <div class="cg-g">
       <div class="cg-r"><span></span><span class="cg-b">${riscos.filter(d => !temHoje || Math.abs(pos(d) - pos(hoje)) > (innerWidth <= 760 ? 15 : 8)).map(d => `<small style="left:${pos(d)}%">${fmtData(d).slice(0, 5)}</small>`).join("")}</span><span></span></div>
       <div class="cg-f" aria-hidden="true"><span></span><span class="cg-b">${riscos.map(d => `<i style="left:${pos(d)}%"></i>`).join("")}${temHoje ? `<b style="left:${(pos(hoje) + pos(somaDias(hoje, 1))) / 2}%"><small>hoje</small></b>` : ""}</span><span></span></div>
@@ -1145,30 +1145,60 @@ function renderCronograma() {
     <div class="cg-lg"><span><i class="f"></i>Feito</span><span><i></i>Previsto</span><span><i class="a"></i>Atraso</span>${semPrazo ? `<span>${semPrazo} ${semPrazo === 1 ? "tarefa sem prazo" : "tarefas sem prazo"}</span>` : ""}</div>
   </section>`;
 }
-/** Traz etapas, tarefas e prazos do arquivo do orçamento para uma obra que ainda não tem tarefas. */
+/** Lê a aba Cronograma da planilha de proposta: uma atividade por linha e as semanas pintadas. Puro — testado separadamente. */
+export function lerPlanilhaCronograma(wb, XLSX) {
+  const nome = wb.SheetNames.find(n => /cronograma/i.test(n));
+  if (!nome) return { erro: "Esta planilha não tem a aba Cronograma." };
+  const ws = wb.Sheets[nome], area = XLSX.utils.decode_range(ws["!ref"] || "A1"), cel = (l, c) => ws[XLSX.utils.encode_cell({ r: l, c })];
+  const txt = (l, c) => { const x = cel(l, c); return x && x.v != null ? String(x.v).trim() : ""; };
+  let cab = -1, colDesc = -1;
+  for (let l = area.s.r; l <= Math.min(area.e.r, 40) && cab < 0; l++) for (let c = area.s.c; c <= area.e.c; c++) if (/^atividades?$/i.test(txt(l, c))) { cab = l; colDesc = c; break; }
+  if (cab < 0) return { erro: "Não encontrei a coluna ATIVIDADE na aba Cronograma." };
+  const semanas = []; for (let c = colDesc + 1; c <= area.e.c; c++) if (/^\d{1,3}$/.test(txt(cab, c))) semanas.push([c, Number(txt(cab, c))]);
+  if (!semanas.length) return { erro: "Não encontrei as semanas na aba Cronograma." };
+  const pintada = x => {
+    if (!x) return false; if (x.v != null && String(x.v).trim()) return true;
+    const cor = x.s && x.s.patternType && x.s.patternType !== "none" && x.s.fgColor && x.s.fgColor.rgb; if (!cor) return false;
+    const n = parseInt(String(cor).slice(-6), 16); return .299 * (n >> 16) + .587 * (n >> 8 & 255) + .114 * (n & 255) < 222;   // cor de fundo bem clara não conta
+  };
+  const tarefas = [{ codigo: "1", tipo: "etapa", descricao: "Serviços da obra" }], semPrazo = [];
+  for (let l = cab + 1; l <= area.e.r; l++) {
+    const d = txt(l, colDesc); if (!d) break;
+    const s = semanas.filter(([c]) => pintada(cel(l, c))).map(x => x[1]); if (!s.length) semPrazo.push(d);
+    tarefas.push({ codigo: `1.${tarefas.length}`, pai: "1", tipo: "tarefa", descricao: d, ...(s.length ? { semIni: Math.min(...s), semFim: Math.max(...s) } : {}) });
+  }
+  if (tarefas.length < 2) return { erro: "A aba Cronograma não tem atividades." };
+  if (semPrazo.length === tarefas.length - 1) return { erro: "Nenhuma semana está pintada na aba Cronograma." };
+  const aba = wb.SheetNames.find(n => /^proposta$/i.test(n)), prop = aba && wb.Sheets[aba] && wb.Sheets[aba].F6;
+  return { semPrazo, pk: { formato: "vs-pacote-obra", versao: 1, origem: { proposta: prop && prop.v != null ? String(prop.v) : "" }, obra: { nome: "Cronograma" }, cronograma: { semanas: Math.max(...semanas.map(x => x[1])) }, tarefas } };
+}
+/** Traz etapas, tarefas e prazos do orçamento (arquivo do pacote ou planilha da proposta) para uma obra que ainda não tem tarefas. */
 function trazerCronograma() {
   const o = obraAtual(); if (!o || !pode().gerir || S.itens.length) return;
-  let pk = null;
-  abrirModal({ titulo: "Trazer do orçamento", largura: "640px",
-    corpo: `<section class="cad-pk"><h4>Arquivo do orçamento</h4><div class="go-dica">É o arquivo “pacote-obra” que fica na pasta do orçamento.</div>
-      <label class="btn-export go-upload">Escolher arquivo<input type="file" id="tc-arq" accept=".json,application/json"></label><div id="tc-res"></div></section>
+  let pk = null, semPrazo = [];
+  abrirModal({ titulo: "Importar cronograma", largura: "640px",
+    corpo: `<section class="cad-pk"><h4>Planilha da proposta ou arquivo do orçamento</h4><div class="go-dica">A planilha entra pela aba Cronograma, com as semanas pintadas. O arquivo “pacote-obra” traz também as etapas, as quantidades e os valores.</div>
+      <label class="btn-export go-upload">Escolher arquivo<input type="file" id="tc-arq" accept=".json,.xlsx,.xlsm"></label><div id="tc-res"></div></section>
       <div class="fgf" style="margin-top:14px"><label class="fl" for="tc-ini">Início da obra</label><input type="date" id="tc-ini" value="${esc(o.inicioPrev || "")}"></div><div class="go-erro" id="tc-err"></div>`,
-    rodape: `<button class="btn-cancel" onclick="GO.fecharModal()">Cancelar</button><button class="btn-save" id="tc-ok" disabled>Trazer</button>` });
+    rodape: `<button class="btn-cancel" onclick="GO.fecharModal()">Cancelar</button><button class="btn-save" id="tc-ok" disabled>Importar</button>` });
   const linhas = () => validarImportacao(pacoteParaLinhas(pk, $("tc-ini").value || null), { existentes: [], usuarios: S.usuarios });
   const mostrar = () => {
     if (!pk) return;
     const n = t => pk.tarefas.filter(x => (["etapa", "subetapa"].includes(x.tipo) ? x.tipo : "tarefa") === t).length;
-    $("tc-res").innerHTML = `<div class="pk-t"><b>${esc((pk.origem || {}).proposta ? `Orçamento ${pk.origem.proposta}` : pk.obra.nome)}</b><span>${n("etapa")} etapas e ${n("tarefa")} tarefas</span></div>${previaCronograma(pk, $("tc-ini").value || null)}`;
+    $("tc-res").innerHTML = `<div class="pk-t"><b>${esc((pk.origem || {}).proposta ? `Orçamento ${pk.origem.proposta}` : pk.obra.nome)}</b><span>${n("etapa") > 1 ? `${n("etapa")} etapas e ` : ""}${n("tarefa")} tarefas</span></div>${n("etapa") > 1 ? previaCronograma(pk, $("tc-ini").value || null) : previaCronograma({ ...pk, tarefas: pk.tarefas.filter(t => t.tipo === "tarefa").flatMap((t, i) => [{ codigo: String(i + 1), tipo: "etapa", descricao: t.descricao }, { ...t, codigo: `${i + 1}.1` }]) }, $("tc-ini").value || null)}${semPrazo.length ? `<div class="go-dica">Sem semana pintada, entram sem prazo: ${esc(semPrazo.join("; "))}.</div>` : ""}`;
   };
   $("tc-arq").onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     pk = null; $("tc-ok").disabled = true; $("tc-err").textContent = ""; $("tc-res").innerHTML = "";
     try {
-      const r = lerPacote(JSON.parse(await f.text())); if (r.erro) throw new Error(r.erro);
+      const planilha = /\.xls[xm]$/i.test(f.name), XLSX = planilha && await libXlsx();
+      const r = planilha ? lerPlanilhaCronograma(XLSX.read(await f.arrayBuffer(), { type: "array", cellStyles: true }), XLSX) : lerPacote(JSON.parse(await f.text()));
+      if (r.erro) throw new Error(r.erro);
+      semPrazo = r.semPrazo || [];
       pk = r.pk; const v = linhas(), ruim = v.erroGeral || (v.linhas.find(L => L.erros.length) || { erros: [] }).erros[0];
       if (ruim) { pk = null; throw new Error(ruim); }
       mostrar(); $("tc-ok").disabled = false;
-    } catch (err) { $("tc-err").textContent = err instanceof SyntaxError ? "Este arquivo não é o pacote do orçamento." : err.message; }
+    } catch (err) { $("tc-err").textContent = err instanceof SyntaxError ? "Este arquivo não é a planilha da proposta nem o pacote do orçamento." : err.message; }
   };
   $("tc-ini").onchange = () => { $("tc-err").textContent = ""; mostrar(); };
   $("tc-ok").onclick = async () => {
@@ -1186,7 +1216,176 @@ function trazerCronograma() {
   };
 }
 
+// ---------- criar e editar o cronograma ----------
+const comecou = t => !!(t.inicioReal || Number(t.percentual) > 0 || Number(t.qtdExecutada) > 0);
+/**
+ * Muda as datas de uma ou mais tarefas (grupo) e empurra, ou adianta, os mesmos dias em tudo que começava depois delas.
+ * Tarefa que já começou não é empurrada. Devolve Map id → { inicioPrev, fimPrev }, só com o que mudou. Puro — testado separadamente.
+ */
+export function moverPrazos(tarefas, novas, junto = true) {
+  const out = new Map(), por = new Map(tarefas.map(t => [t.id, t]));
+  const mudar = (t, a, b) => { if ((t.inicioPrev || null) !== (a || null) || (t.fimPrev || null) !== (b || null)) out.set(t.id, { inicioPrev: a || null, fimPrev: b || null }); };
+  for (const [id, n] of novas) mudar(por.get(id), n.inicioPrev, n.fimPrev);
+  const antes = maxData([...novas.keys()].map(id => por.get(id).fimPrev)), depois = maxData([...novas.values()].map(n => n.fimPrev));
+  const dias = junto && antes && depois ? diasEntre(antes, depois) : 0;
+  if (dias) for (const t of tarefas) if (!novas.has(t.id) && !comecou(t) && t.inicioPrev && t.fimPrev && t.inicioPrev > antes) mudar(t, somaDias(t.inicioPrev, dias), somaDias(t.fimPrev, dias));
+  return out;
+}
+/** Grava os prazos novos e, para o administrador, acerta o término da obra. */
+async function gravarPrazos(mud, resumo) {
+  const o = obraAtual(), lista = [...mud], antigas = new Map(S.itens.map(i => [i.id, i]));
+  const ultima = f => maxData(S.itens.filter(i => i.tipo === "tarefa").map(f)), a = ultima(i => i.fimPrev), b = ultima(i => mud.has(i.id) ? mud.get(i.id).fimPrev : i.fimPrev);
+  for (let i = 0; i < Math.max(1, lista.length); i += 400) {
+    const lote = writeBatch(C.db);
+    lista.slice(i, i + 400).forEach(([id, d]) => lote.update(R("itens", id), { ...d, atualizadoEm: serverTimestamp(), atualizadoPor: uid() }));
+    if (!i) {
+      regHist(lote, o.id, { alvoTipo: "obra", alvoId: o.id, acao: "editar", resumo });
+      lista.slice(0, 40).forEach(([id, d]) => regHist(lote, o.id, { alvoTipo: "item", alvoId: id, acao: "editar", resumo: `Prazo da tarefa ${antigas.get(id).codigo} alterado`, campos: diffCampos(antigas.get(id), d, ["inicioPrev", "fimPrev"]) }));
+      if (pode().admin && a && b && a !== b && o.fimPrev) lote.update(doc(C.db, "obras", o.id), { fimPrev: somaDias(o.fimPrev, diasEntre(a, b)), atualizadoEm: serverTimestamp() });
+    }
+    await lote.commit();
+  }
+}
+let _seqEd = 0;
+function editarCronograma() {
+  if (!pode().gerir) return;
+  const M = S.modelo, linhas = [];
+  const andar = ids => ids.forEach(id => { const d = M.der.get(id); linhas.push({ id, tipo: d.tipo, codigo: d.codigo, descricao: d.descricao, paiId: d.paiId || null, nivel: d.nivel, inicioPrev: d.inicioPrev || null, fimPrev: d.fimPrev || null, inicioReal: d.inicioReal, percentual: d.percentual, qtdExecutada: d.qtdExecutada, lancada: !!d.ultimoLanc }); andar(d.filhos); });
+  andar(M.raiz);
+  S.ui.cronEd = { linhas, junto: true, inicio: obraAtual().inicioPrev || minData(linhas.map(l => l.inicioPrev)) || hojeISO(), antes: linhas.map(l => ({ ...l })), passos: [] };
+  if (!linhas.length) { novaLinhaEd("etapa"); return; }
+  renderEditorCron();
+}
+const tarefasEd = () => S.ui.cronEd.linhas.filter(l => l.tipo === "tarefa");
+const guardarPasso = () => { const e = S.ui.cronEd; e.passos.push(e.linhas.map(l => ({ ...l }))); if (e.passos.length > 50) e.passos.shift(); };
+/** Linhas de dentro de uma etapa ou subetapa, em qualquer nível. */
+const dentroEd = id => { const L = S.ui.cronEd.linhas, r = []; const v = p => L.forEach(l => { if (l.paiId === p) { r.push(l); v(l.id); } }); v(id); return r; };
+const diaUtil = d => new Date(d + "T12:00").getDay() === 0 ? somaDias(d, 1) : d;
+function novaLinhaEd(tipo, paiId = null) {
+  const e = S.ui.cronEd, L = e.linhas; guardarPasso();
+  const nova = { id: `novo-${++_seqEd}`, novo: true, tipo, paiId, nivel: 0, descricao: "", inicioPrev: null, fimPrev: null };
+  if (tipo === "tarefa") {
+    const pai = L.find(l => l.id === paiId), dentro = dentroEd(paiId), fim = maxData(dentro.map(l => l.fimPrev)) || maxData(L.map(l => l.fimPrev));
+    nova.nivel = pai.nivel + 1; nova.inicioPrev = fim ? diaUtil(somaDias(fim, 1)) : e.inicio; nova.fimPrev = somaDias(nova.inicioPrev, 5);
+    L.splice(L.indexOf(dentro[dentro.length - 1] || pai) + 1, 0, nova);
+  } else L.push(nova);
+  renderEditorCron(`${nova.id}|descricao`);
+}
+function mudancasEd() {
+  const e = S.ui.cronEd, antes = new Map(e.antes.map(l => [l.id, l])), agora = new Set(e.linhas.map(l => l.id));
+  return { novas: e.linhas.filter(l => l.novo), tiradas: e.antes.filter(l => !agora.has(l.id)),
+    nomes: e.linhas.filter(l => !l.novo && l.descricao.trim() !== antes.get(l.id).descricao),
+    prazos: e.linhas.filter(l => !l.novo && l.tipo === "tarefa" && (l.inicioPrev !== antes.get(l.id).inicioPrev || l.fimPrev !== antes.get(l.id).fimPrev)) };
+}
+function mudarDataEd(id, campo, valor) {
+  const e = S.ui.cronEd, chave = `${id}|${campo}`, novas = new Map(); let aviso = "";
+  // enquanto a pessoa ainda está no mesmo campo (digitando a data), a conta sai sempre das datas de antes
+  if (e.base && e.base.chave === chave) e.linhas.forEach((x, i) => Object.assign(x, e.base.datas[i]));
+  else { guardarPasso(); e.base = { chave, datas: e.linhas.map(x => ({ inicioPrev: x.inicioPrev, fimPrev: x.fimPrev })) }; }
+  const l = e.linhas.find(x => x.id === id);
+  if (l.tipo === "tarefa") {
+    let a = l.inicioPrev, b = l.fimPrev; const dur = a && b ? diasEntre(a, b) : 5;
+    if (campo === "inicioPrev") { a = valor || null; b = a && somaDias(a, dur); }
+    else if (campo === "fimPrev") { b = valor || null; if (b && !a) a = b; }
+    else { const n = Math.round(Number(valor)); if (n >= 1 && n <= 3650) { a = a || e.inicio; b = somaDias(a, n - 1); } }
+    if (a && b && b < a) { aviso = "O término não pode ser antes do começo."; } else novas.set(id, { inicioPrev: a, fimPrev: b });
+  } else {   // a etapa inteira anda junto
+    const ts = dentroEd(id).filter(t => t.tipo === "tarefa" && t.inicioPrev && t.fimPrev), ini = minData(ts.map(t => t.inicioPrev));
+    if (ini && valor) { const n = diasEntre(ini, valor); ts.filter(t => !comecou(t)).forEach(t => novas.set(t.id, { inicioPrev: somaDias(t.inicioPrev, n), fimPrev: somaDias(t.fimPrev, n) })); if (ts.some(comecou)) aviso = "As tarefas que já começaram ficaram na mesma data."; }
+  }
+  if (novas.size) { const m = moverPrazos(tarefasEd(), novas, e.junto); for (const x of e.linhas) if (m.has(x.id)) Object.assign(x, m.get(x.id)); }
+  e.aviso = aviso;
+  renderEditorCron();
+}
+/** Atualiza a tela sem recriar o que não mudou, para não atrapalhar quem está digitando. */
+function casar(velho, novo) {
+  if (velho.nodeName !== novo.nodeName || velho.childNodes.length !== novo.childNodes.length) { velho.replaceWith(novo); return; }
+  if (velho.nodeType === 3) { if (velho.data !== novo.data) velho.data = novo.data; return; }
+  for (const a of [...velho.attributes]) if (!novo.hasAttribute(a.name)) velho.removeAttribute(a.name);
+  if (velho.nodeName === "INPUT" && velho !== document.activeElement && velho.type !== "checkbox" && velho.value !== novo.value) velho.value = novo.value;
+  for (const a of novo.attributes) if (velho.getAttribute(a.name) !== a.value && !(velho === document.activeElement && a.name === "value")) velho.setAttribute(a.name, a.value);
+  const filhos = [...novo.childNodes]; [...velho.childNodes].forEach((v, i) => casar(v, filhos[i]));
+}
+function renderEditorCron(foco) {
+  const e = S.ui.cronEd, o = obraAtual(), L = e.linhas;
+  const datas = tarefasEd().flatMap(t => [t.inicioPrev, t.fimPrev]).filter(Boolean).sort(), ini = datas[0] || e.inicio, total = Math.max(14, diasEntre(ini, datas[datas.length - 1] || ini) + 1);
+  const m = mudancasEd(), mudou = new Set(m.prazos.map(l => l.id)), n = m.novas.length + m.tiradas.length + m.nomes.length + m.prazos.length;
+  const f1 = maxData(e.antes.map(l => l.tipo === "tarefa" ? l.fimPrev : null)), f2 = datas.length ? maxData(tarefasEd().map(t => t.fimPrev)) : null;
+  const partes = [[m.novas.length, "linha nova", "linhas novas"], [m.prazos.length, "prazo mudou", "prazos mudaram"], [m.nomes.length, "nome mudou", "nomes mudaram"], [m.tiradas.length, "linha sai", "linhas saem"]].filter(x => x[0]).map(([q, a, b]) => `${q} ${q === 1 ? a : b}`);
+  const linha = l => {
+    const grupo = l.tipo !== "tarefa", ts = grupo ? dentroEd(l.id).filter(t => t.tipo === "tarefa") : [l];
+    const a = minData(ts.map(t => t.inicioPrev)), b = maxData(ts.map(t => t.fimPrev)), k = esc(l.id);
+    const x = a && b ? diasEntre(ini, a) / total * 100 : 0, w = a && b ? (diasEntre(a, b) + 1) / total * 100 : 0, trava = !grupo && comecou(l);
+    return `<div class="ce-l ${grupo ? "g" : ""} ${mudou.has(l.id) ? "m" : ""}" style="--n:${l.nivel}">
+      <input class="ce-n" data-ed="${k}|descricao" maxlength="300" value="${esc(l.descricao)}" placeholder="${grupo ? "Nome da etapa" : "Nome da tarefa"}" aria-label="${grupo ? "Nome da etapa" : "Nome da tarefa"}">
+      <input type="date" data-ed="${k}|inicioPrev" value="${a || ""}" aria-label="Começa" ${grupo && !a ? "disabled" : ""}>
+      ${grupo ? `<span class="ce-d">${a && b ? diasEntre(a, b) + 1 : ""}</span><span class="ce-f">${b ? fmtData(b) : ""}</span>` : `<input type="number" min="1" max="3650" data-ed="${k}|dias" value="${a && b ? diasEntre(a, b) + 1 : ""}" aria-label="Dias"><input type="date" data-ed="${k}|fimPrev" value="${b || ""}" aria-label="Termina">`}
+      <span class="cg-b">${w ? `<i class="${grupo ? "g" : ""}" style="left:${x}%;width:${Math.max(.8, w)}%">${grupo ? "" : `<u style="width:${trava ? 100 : 0}%"></u>`}</i>` : ""}</span>
+      <span class="ce-x">${grupo ? `<button class="fn-link" onclick="GO.novaLinhaEd('tarefa','${k}')">+ Tarefa</button>` : ""}${l.lancada || (grupo && dentroEd(l.id).some(t => t.lancada || comecou(t))) || trava ? "" : `<button class="ce-r" title="Tirar" aria-label="Tirar ${esc(l.descricao)}" onclick="GO.tirarLinhaEd('${k}')">×</button>`}</span></div>`;
+  };
+  const caixa = document.createElement("div");
+  caixa.innerHTML = `<section class="go-sec ce">
+    <div class="cg-t"><h3>${e.antes.length ? "Editar cronograma" : "Criar cronograma"}</h3><span class="go-flex"></span><label class="go-chk"><input type="checkbox" id="ce-junto" ${e.junto ? "checked" : ""}> Mover junto o que vem depois</label></div>
+    <div class="ce-g"><div class="ce-l ce-h"><span>Etapa ou tarefa</span><span>Começa</span><span>Dias</span><span>Termina</span><span></span><span></span></div>${L.map(linha).join("")}</div>
+    <button class="btn-export" onclick="GO.novaLinhaEd('etapa')">+ Etapa</button>
+    <div class="go-erro" id="ce-err">${esc(e.aviso || "")}</div>
+    <div class="ce-b"><div><b>${n ? partes.join(", ") : "Nada mudou ainda"}</b>${f2 && f1 !== f2 ? `<span>${f1 ? `A última tarefa passa de ${fmtData(f1)} para ${fmtData(f2)}` : `Termina em ${fmtData(f2)}`}</span>` : ""}</div>
+      ${e.passos.length ? `<button class="btn-export" onclick="GO.desfazerEd()">Desfazer</button>` : ""}<button class="btn-cancel" onclick="GO.sairEd()">${n ? "Descartar" : "Fechar"}</button><button class="btn-save" id="ce-ok" onclick="GO.salvarEd()">Salvar</button></div></section>`;
+  const tela = $("obra-corpo").querySelector(".ce");
+  if (tela && $("obra-corpo").children.length === 1) casar(tela, caixa.firstElementChild); else $("obra-corpo").replaceChildren(caixa.firstElementChild);
+  $("ce-junto").onchange = ev => { e.junto = ev.target.checked; };
+  const corpo = $("obra-corpo").querySelector(".ce-g");
+  corpo.onchange = ev => {
+    const [id, campo] = (ev.target.dataset.ed || "").split("|"); if (!campo) return;
+    if (campo === "descricao") { const l = L.find(x => x.id === id); if (l.descricao !== ev.target.value) { guardarPasso(); l.descricao = ev.target.value; renderEditorCron(); } }
+    else if (ev.target.value && (campo === "dias" || ev.target.value > "2000")) mudarDataEd(id, campo, ev.target.value);
+  };
+  if (!corpo.dataset.ok) { corpo.dataset.ok = "1"; corpo.addEventListener("focusout", () => { if (S.ui.cronEd) S.ui.cronEd.base = null; setTimeout(() => S.ui.cronEd && $("ce-ok") && renderEditorCron(), 0); }); }
+  corpo.onkeydown = ev => {   // Enter no nome da tarefa abre a próxima
+    if (ev.key !== "Enter") return;
+    const [id, campo] = (ev.target.dataset.ed || "").split("|"), l = L.find(x => x.id === id); if (campo !== "descricao" || !l) return;
+    ev.preventDefault(); if (!ev.target.value.trim()) return;
+    if (l.descricao !== ev.target.value) { guardarPasso(); l.descricao = ev.target.value; }
+    novaLinhaEd("tarefa", l.tipo === "tarefa" ? l.paiId : l.id);
+  };
+  const alvo = foco && corpo.querySelector(`[data-ed="${CSS.escape(foco)}"]`); if (alvo) alvo.focus();
+}
+async function salvarEd() {
+  const e = S.ui.cronEd, m = mudancasEd(), erro = t => { $("ce-err").textContent = t; };
+  if (!(m.novas.length + m.tiradas.length + m.nomes.length + m.prazos.length)) { S.ui.cronEd = null; desenhar(); return; }
+  if (e.linhas.some(l => !l.descricao.trim())) { erro("Há linha sem nome. Escreva o nome ou tire a linha."); return; }
+  if (m.tiradas.length) {
+    const ok = await perguntar("Tirar do cronograma", `${m.tiradas.length === 1 ? `<b>${esc(m.tiradas[0].descricao)}</b> será apagada` : `<b>${m.tiradas.length} linhas</b> serão apagadas`}. Isso não pode ser desfeito depois de salvar.`, { botao: "Apagar e salvar", perigo: true });
+    if (ok === null) return;
+  }
+  $("ce-ok").disabled = true; const o = obraAtual();
+  try {
+    // linhas novas ganham o próximo código livre da etapa
+    if (m.novas.length) {
+      const usados = new Set(S.itens.map(i => codigoKey(i.codigo))), cod = new Map(e.linhas.filter(l => !l.novo).map(l => [l.id, l.codigo]));
+      const livre = base => { let k = 1; while (usados.has(codigoKey(base + k)) || usados.has(codigoKey(base + pad(k)))) k++; usados.add(codigoKey(base + k)); return base + k; };
+      const linhas = m.novas.map((l, i) => { const c = livre(l.paiId ? cod.get(l.paiId) + "." : ""); cod.set(l.id, c); return { n: i, cod: c, tipo: l.tipo, descricao: l.descricao.trim(), paiCod: l.paiId ? cod.get(l.paiId) : null, inicioPrev: l.inicioPrev, fimPrev: l.fimPrev, modo: "manual", pesoN: null, obs: "" }; });
+      const r = await gravarItens(o.id, linhas, S.itens); if (r.falhas.length) throw new Error(`${r.falhas.length} linha(s) não foram gravadas: ${r.falhas[0]}`);
+    }
+    for (let i = 0; i < m.nomes.length; i += 100) {
+      const b = writeBatch(C.db);
+      m.nomes.slice(i, i + 100).forEach(l => { b.update(R("itens", l.id), { descricao: l.descricao.trim(), atualizadoEm: serverTimestamp(), atualizadoPor: uid() }); regHist(b, o.id, { alvoTipo: "item", alvoId: l.id, acao: "editar", resumo: `${TIPOS[l.tipo]} ${l.codigo} alterada` }); });
+      await b.commit();
+    }
+    for (let i = 0; i < m.tiradas.length; i += 100) {
+      const b = writeBatch(C.db);
+      m.tiradas.slice(i, i + 100).forEach(l => { b.delete(R("itens", l.id)); b.delete(R("codigos", codigoKey(l.codigo))); regHist(b, o.id, { alvoTipo: "item", alvoId: l.id, acao: "excluir", resumo: `${TIPOS[l.tipo]} ${l.codigo} excluída`, campos: { descricao: { antes: l.descricao, depois: null } } }); });
+      await b.commit();
+    }
+    if (m.prazos.length) await gravarPrazos(new Map(m.prazos.map(l => [l.id, { inicioPrev: l.inicioPrev, fimPrev: l.fimPrev }])), `Cronograma: ${m.prazos.length} prazo(s) alterado(s)`);
+    const ts = tarefasEd();
+    if (pode().admin && ts.length && (!o.inicioPrev || !o.fimPrev)) await updateDoc(doc(C.db, "obras", o.id), { inicioPrev: o.inicioPrev || minData(ts.map(t => t.inicioPrev)), fimPrev: o.fimPrev || maxData(ts.map(t => t.fimPrev)), atualizadoEm: serverTimestamp() });
+    S.ui.cronEd = null; S.ui.cronAbertos = null; S.ui.visao = "cron"; toast("Cronograma salvo"); desenhar();
+  } catch (x) { console.error(x); if ($("ce-err")) { erro(erroMsg(x)); $("ce-ok").disabled = false; } }
+}
+
 function renderTarefas() {
+  if (S.ui.cronEd) return renderEditorCron();
   if ((S.ui.visao ||= "cron") === "cron") return renderCronograma();
   const P = pode(), u = S.ui, M = S.modelo;
   const etapas = M.raiz.map(id => M.der.get(id)).filter(d => d.tipo === "etapa");
@@ -1346,6 +1545,7 @@ function abrirItem(id, tipoNovo = "tarefa", paiNovo = "") {
       <div class="go-grid2" style="margin-top:8px"><div class="fgf"><label class="fl">Peso para o avanço físico (opcional)</label><input id="it-peso" inputmode="decimal" value="${v.peso != null ? esc(String(v.peso).replace(".", ",")) : ""}" placeholder="ex.: valor orçado ou % da obra" ${dis("peso")}></div>
       ${calc ? `<div class="fgf"><label class="fl">Avanço atual</label><div class="go-av-atual">${barra(calc.avanco, calc.acima ? "acima" : "")} <b>${calc.avanco == null ? "—" : fmtPct(calc.acima ? calc.real : calc.avanco)}</b> · ${SITUACOES_TAREFA[d.situacao]}${d.atrasada ? ' · <span class="go-chip c-atraso">Atrasada</span>' : ""}</div></div>` : ""}</div>
     </div>` : (d ? `<div class="go-box"><div class="go-box-t">Consolidado</div>${resumoCons(d.cons)}</div>` : "")}
+    ${it && tipo === "tarefa" && ger ? `<label class="cad-mv" id="it-junto-l" hidden><input type="checkbox" id="it-junto" checked><span></span></label>` : ""}
     <div class="fgf"><label class="fl">Observações</label><textarea id="it-obs" ${dis("observacoes")}>${esc(v.observacoes || "")}</textarea></div>
     ${it ? `<div class="go-box"><div class="go-box-t">Anexos</div><div id="it-anexos">${htmlAnexos(it.anexos, { remover: reg, onRemover: "GO.removerAnexoItem" })}</div>
       ${reg ? `<label class="btn-sm go-upload">📎 Anexar arquivo<input type="file" multiple onchange="GO.anexarItem('${esc(id)}',this)"></label>` : ""}</div>
@@ -1365,6 +1565,10 @@ function abrirItem(id, tipoNovo = "tarefa", paiNovo = "") {
     const m = document.querySelector('input[name="it-modo"]:checked').value;
     $("it-manual").style.display = m === "manual" ? "" : "none"; $("it-prod").style.display = m === "producao" ? "" : "none";
   });
+  if ($("it-junto-l")) $("it-ini").onchange = $("it-fim").onchange = () => {
+    const n = seguintesDoItem(id).size;
+    $("it-junto-l").hidden = !n; $("it-junto-l").querySelector("span").innerHTML = `<b>Mover junto o que vem depois</b>${n} ${n === 1 ? "tarefa muda" : "tarefas mudam"} de prazo.`;
+  };
   if (podeSalvar) $("it-salvar").onclick = () => salvarItem(id, tipo);
 }
 function resumoCons(c) {
@@ -1413,6 +1617,12 @@ function autoDatasReais(atual, novo, dataRef) {
   return patch;
 }
 
+/** Tarefas empurradas pela mudança de término que está no formulário aberto. */
+function seguintesDoItem(id) {
+  const ini = $("it-ini").value, fim = $("it-fim").value, t = S.itens.find(i => i.id === id);
+  if (!ini || !fim || ini < "2000" || fim < ini || !t.fimPrev) return new Map();
+  const m = moverPrazos(S.itens.filter(i => i.tipo === "tarefa"), new Map([[id, { inicioPrev: ini, fimPrev: fim }]])); m.delete(id); return m;
+}
 async function salvarItem(id, tipo) {
   const P = pode(), errBox = $("it-err");
   const { d, erros } = lerFormItem(tipo);
@@ -1423,6 +1633,7 @@ async function salvarItem(id, tipo) {
   const pai = d.paiId ? S.itens.find(i => i.id === d.paiId) : null;
   if (tipo === "subetapa" && (!pai || pai.tipo !== "etapa")) { errBox.textContent = "Subetapa precisa estar dentro de uma etapa."; return; }
   if (tipo === "tarefa" && (!pai || pai.tipo === "tarefa")) { errBox.textContent = "Tarefa precisa estar dentro de uma etapa ou subetapa."; return; }
+  const junto = $("it-junto") && $("it-junto").checked && !$("it-junto-l").hidden ? seguintesDoItem(id) : new Map();
   $("it-salvar").disabled = true;
   try {
     const obraId = S.obraId;
@@ -1470,7 +1681,8 @@ async function salvarItem(id, tipo) {
       }
       regHist(tx, obraId, { alvoTipo: "item", alvoId: id, acao: "editar", resumo: `${TIPOS[tipo]} ${d.codigo || atual.codigo} alterada`, campos });
     });
-    toast("Alterações salvas"); fecharModal();
+    if (junto.size) await gravarPrazos(junto, `Prazo da tarefa ${d.codigo} mudou: ${junto.size} tarefa(s) andaram junto`);
+    toast(junto.size ? `Alterações salvas e ${junto.size} ${junto.size === 1 ? "prazo movido" : "prazos movidos"}` : "Alterações salvas"); fecharModal();
   } catch (e) {
     console.error(e); errBox.textContent = erroMsg(e); $("it-salvar").disabled = false;
   }
@@ -3018,7 +3230,10 @@ window.GO = {
   filtroCron: k => { S.ui.cronFiltro = S.ui.cronFiltro === k ? "" : k; renderCronograma(); },
   abrirEtapaCron: id => { const a = S.ui.cronAbertos; if (S.ui.cronFiltro) return; a.has(id) ? a.delete(id) : a.add(id); renderCronograma(); },
   abrirTudoCron: () => { S.ui.cronAbertos = S.ui.cronAbertos.size ? new Set() : new Set(S.itens.filter(i => i.tipo !== "tarefa").map(i => i.id)); renderCronograma(); },
-  trazerCronograma,
+  trazerCronograma, editarCronograma, novaLinhaEd, salvarEd,
+  tirarLinhaEd: id => { const e = S.ui.cronEd, fora = new Set([id, ...dentroEd(id).map(l => l.id)]); guardarPasso(); e.linhas = e.linhas.filter(l => !fora.has(l.id)); renderEditorCron(); },
+  desfazerEd: () => { const e = S.ui.cronEd; if (e.passos.length) e.linhas = e.passos.pop(); e.aviso = ""; e.base = null; renderEditorCron(); },
+  sairEd: async () => { const m = mudancasEd(), n = m.novas.filter(l => l.descricao.trim()).length + m.tiradas.length + m.nomes.length + m.prazos.length; if (n && (await perguntar("Descartar", "O que você mudou no cronograma não será salvo.", { botao: "Descartar", perigo: true })) === null) return; S.ui.cronEd = null; desenhar(); },
   verEtapa: id => { Object.assign(S.ui, { visao: "cron", cronFiltro: "", cronAbertos: new Set([id]) }); },
   limparFiltros: () => { Object.assign(S.ui, { busca: "", situacao: "", resp: "", etapa: "", prazo: "", soEtapas: false, ocultarConcluidas: false, limite: 600 }); renderTarefas(); },
   filtrarEtapa: id => { S.ui.etapa = id; },
@@ -3069,8 +3284,12 @@ function injetarCss() {
 .cg-f{position:absolute;inset:26px 0 0;height:auto;pointer-events:none;align-items:stretch}.cg-f .cg-b{height:100%}.cg-f i{position:absolute;top:0;bottom:0;border-left:1px solid #EDF1F7}.cg-f b{position:absolute;top:0;bottom:0;border-left:2px solid #21214F;z-index:2}.cg-f b small{position:absolute;top:-24px;left:-1px;transform:translateX(-50%);background:#21214F;color:#fff;font-size:11px;font-weight:600;border-radius:99px;padding:2px 8px}
 .cg-l{position:relative;border:none;background:none;font-family:inherit;text-align:left;color:#21214F;cursor:pointer;min-height:44px;padding:5px 0;border-radius:10px}.cg-l:hover{background:rgba(44,116,221,.06)}.cg-l.g{border-radius:0;min-height:48px;border-top:1px solid #EDF1F7}.cg-n{display:flex;gap:8px;align-items:flex-start;padding-left:calc(var(--n)*20px);min-width:0}.cg-n>span{min-width:0;flex:1}.cg-d{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13.5px;line-height:1.3}.cg-l.g .cg-d{font-weight:700;font-size:14px}.cg-c{color:var(--vs-blue);width:14px;font-size:13px;line-height:1.4}.cg-n small{display:block;font-size:12px;color:#5D6480;margin-top:1px}.cg-n small.r{color:#B03024;font-weight:600}
 .cg-l .cg-b i{position:absolute;top:0;bottom:0;border-radius:99px;background:#BFD9F8;overflow:hidden}.cg-l .cg-b i u{display:block;height:100%;background:var(--vs-blue)}.cg-l .cg-b i.g{top:3px;bottom:3px;background:#C9CEDF}.cg-l .cg-b i.g u{background:#21214F}.cg-l .cg-b s{position:absolute;top:5px;height:4px;background:#D9503F;border-radius:0 99px 99px 0}.cg-b em{font-style:normal;font-size:12px;color:#5D6480}.cg-p{text-align:right;font-size:13px;font-weight:600}
+.ce .cg-t{margin-bottom:8px}#it-junto{width:auto;flex:none}#it-junto-l:not([hidden]){margin-bottom:12px}#tc-res .pk-t{margin:12px 0}.ce-g{margin-bottom:14px}.ce-l{display:grid;grid-template-columns:minmax(0,1fr) 138px 66px 138px minmax(0,26%) 92px;gap:8px;align-items:center;padding:4px 0}.ce-l.g{border-top:1px solid #EDF1F7;padding:8px 0}.ce-h{font-size:12.5px;color:#5D6480;border:none}
+.go-sec .ce-l input{min-width:0;padding:8px 9px;font-size:13.5px}.go-sec .ce-l .ce-n{margin-left:calc(var(--n)*20px);width:calc(100% - var(--n)*20px)}.go-sec .ce-l.g .ce-n{font-weight:700}.go-sec .ce-l.m input[type=date],.go-sec .ce-l.m input[type=number]{background:#EAF3FE;border-color:#9CC3F5}.ce-d,.ce-f{font-size:13px;color:#434A68;padding-left:10px}
+.ce-l .cg-b i{position:absolute;top:0;bottom:0;border-radius:99px;background:#8DBAF3;overflow:hidden}.ce-l .cg-b i.g{top:4px;bottom:4px;background:#21214F}.ce-l .cg-b i u{display:block;height:100%;background:var(--vs-blue)}.ce-x{display:flex;justify-content:flex-end;align-items:center;gap:4px;white-space:nowrap}.ce-r{border:none;background:none;font-size:20px;line-height:1;color:#5D6480;cursor:pointer;padding:6px 8px;border-radius:8px}.ce-r:hover{background:#FDE8E8;color:#9B1C1C}
+.ce-b{position:sticky;bottom:0;display:flex;align-items:center;gap:10px;background:#fff;border-top:1px solid #DDE5F1;margin:14px -24px -22px;padding:14px 24px;border-radius:0 0 16px 16px;z-index:3}.ce-b>div{flex:1;min-width:0;font-size:14px;color:#21214F}.ce-b span{display:block;font-size:13px;color:#434A68}
 .cg-lg{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;font-size:12.5px;color:#5D6480}.cg-lg i{display:inline-block;width:18px;height:8px;border-radius:99px;background:#BFD9F8;margin-right:6px}.cg-lg i.f{background:var(--vs-blue)}.cg-lg i.a{background:#D9503F;height:4px;vertical-align:middle}.cg-vz{display:flex;gap:10px;justify-content:center;margin-top:16px;flex-wrap:wrap}
-@media(max-width:760px){.cg-q{grid-template-columns:1fr 1fr}.cg-r,.cg-f,.cg-l{grid-template-columns:minmax(0,1fr) 42px;gap:4px 10px}.cg-r>span:first-child,.cg-f>span:first-child{display:none}.cg-n{grid-column:1/3}.cg-l .cg-b{margin-left:calc(var(--n)*0px)}.cg-r small:nth-child(even){display:none}.cg-t .go-flex{display:none}.cg-f b{z-index:0;border-left-color:#C5CDE0}}
+@media(max-width:760px){.ce-h,.ce-l .cg-b{display:none}.ce-l{grid-template-columns:1fr 58px 1fr;gap:6px;padding:9px 0}.ce-n{grid-column:1/3}.ce-l .ce-x{grid-row:1;grid-column:3}.go-sec .ce-l .ce-n{margin-left:0;width:100%}.go-sec .ce-l input[type=date]{padding:8px 4px;font-size:12.5px}.ce-b{flex-wrap:wrap;margin:14px -16px -16px;padding:12px 16px}.ce-b>div{flex:1 1 100%}.cg-q{grid-template-columns:1fr 1fr}.cg-r,.cg-f,.cg-l{grid-template-columns:minmax(0,1fr) 42px;gap:4px 10px}.cg-r>span:first-child,.cg-f>span:first-child{display:none}.cg-n{grid-column:1/3}.cg-l .cg-b{margin-left:calc(var(--n)*0px)}.cg-r small:nth-child(even){display:none}.cg-t .go-flex{display:none}.cg-f b{z-index:0;border-left-color:#C5CDE0}}
 @media(max-width:700px){.ob-qs{gap:8px}.ob-q{padding:14px 12px}.ob-q b{font-size:28px}.ob-q span{font-size:12px}}
 .go-tirar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.go-tirar h3{margin-bottom:2px}.go-tirar .go-dica{margin:0}
 .go-guard{margin-top:22px;max-width:760px}.go-guard .go-membro{background:#fff;padding:12px 14px;border-radius:12px;margin-top:6px}
