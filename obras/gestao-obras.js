@@ -309,7 +309,7 @@ function abrirObra(id) {
     S.itens = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     S.itensProntos = true;
     S.modelo = derivar(S.itens);
-    if (S.ui.inicializado !== id) { S.ui.inicializado = id; S.ui.abertos = new Set(S.modelo.raiz); }
+    if (S.ui.inicializado !== id) { S.ui.inicializado = id; S.ui.abertos = new Set(S.modelo.raiz); S.ui.cronAbertos = null; S.ui.cronFiltro = ""; }
     if (S.aba === "rdo" && S.rdoEd) desenharRdoEditor();
     else if (S.aba === "tarefas" || S.aba === "painel" || document.querySelector("#obra-corpo .go-carregando")) desenhar();
   }, e => { console.error("itens", e); S.itensProntos = true; desenharErro(e); });
@@ -352,7 +352,7 @@ function desenhar() {
   const blocos = (o.blocos || []).filter(b => b.pagina);
   const abas = o.legado
     ? [["mapa", "Mapa de andamento"]]
-    : [["painel", "Painel"], ["tarefas", "Tarefas (EAP)"], ["mapa", "Mapa"], ...(pode().admin ? [["cadastro", "Cadastro e acesso"]] : [])];
+    : [["painel", "Painel"], ["tarefas", "Cronograma"], ["mapa", "Mapa"], ...(pode().admin ? [["cadastro", "Cadastro e acesso"]] : [])];
   if (o.legado && !rdo && S.aba !== "mapa") S.aba = "mapa";
   document.querySelector("#obra-detalhe .obra-head").style.display = rdo && !o.legado ? "none" : "";
   $("obra-tabs").style.display = rdo ? "none" : "";
@@ -1059,7 +1059,135 @@ function linhasVisiveis() {
   return rows;
 }
 
+// ---------- Cronograma: as tarefas desenhadas nas semanas ----------
+const diasEntre = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
+/** Quanto da obra já deveria estar pronto (0 a 100), pelos prazos; usa os pesos quando todas as tarefas têm. Puro — testado separadamente. */
+export function previstoAte(tarefas, hoje = hojeISO()) {
+  const ts = tarefas.filter(t => t.inicioPrev && t.fimPrev && t.fimPrev >= t.inicioPrev);
+  if (!ts.length || ts.length < tarefas.length) return null;
+  const comPeso = ts.every(t => Number(t.peso) > 0);
+  let soma = 0, total = 0;
+  for (const t of ts) {
+    const p = comPeso ? Number(t.peso) : 1, dur = diasEntre(t.inicioPrev, t.fimPrev) + 1;
+    total += p; soma += p * Math.max(0, Math.min(1, (diasEntre(t.inicioPrev, hoje) + 1) / dur));
+  }
+  return soma / total * 100;
+}
+/** A tarefa tem trabalho previsto entre a segunda e o domingo desta semana. Puro — testado separadamente. */
+export function daSemana(t, hoje = hojeISO()) {
+  const seg = somaDias(hoje, -((new Date(hoje + "T12:00").getDay() + 6) % 7));
+  return t.situacao !== "concluida" && !!t.inicioPrev && !!t.fimPrev && t.inicioPrev <= somaDias(seg, 6) && t.fimPrev >= seg;
+}
+const trocaVisao = () => `<div class="cg-v" role="group" aria-label="Ver como">${[["cron", "Cronograma"], ["lista", "Lista"]].map(([k, t]) => `<button class="${S.ui.visao === k ? "on" : ""}" aria-pressed="${S.ui.visao === k}" onclick="GO.visaoTarefas('${k}')">${t}</button>`).join("")}</div>`;
+function renderCronograma() {
+  const M = S.modelo, u = S.ui, P = pode(), hoje = hojeISO(), o = obraAtual();
+  if (!M.tarefas.length) {
+    $("obra-corpo").innerHTML = `<div class="obra-vazio"><h3>Esta obra ainda não tem cronograma</h3><p>${P.gerir ? "Escolha o arquivo do orçamento: as etapas, as tarefas e os prazos entram sozinhos." : "As tarefas aparecem aqui quando forem cadastradas."}</p>
+      ${P.gerir ? `<div class="cg-vz"><button class="btn-new" onclick="GO.trazerCronograma()">Trazer do orçamento</button><button class="btn-export" onclick="GO.visaoTarefas('lista')">Digitar as tarefas</button></div>` : ""}</div>`;
+    return;
+  }
+  const atrasadas = M.tarefas.filter(t => t.atrasada), semana = M.tarefas.filter(t => daSemana(t, hoje));
+  if (!u.cronAbertos) {   // começa aberto só no que importa agora
+    const pais = t => { const r = []; for (let d = M.der.get(t.paiId); d; d = M.der.get(d.paiId)) r.push(d.id); return r; };
+    u.cronAbertos = new Set([...atrasadas, ...semana].flatMap(pais));
+  }
+  const filtro = u.cronFiltro === "atrasadas" ? atrasadas : u.cronFiltro === "semana" ? semana : null, ids = filtro && new Set(filtro.map(t => t.id));
+  const datas = M.tarefas.flatMap(t => [t.inicioPrev, t.fimPrev]).filter(Boolean).sort();
+  const feito = M.cons.ponderado ?? M.cons.mediaSimples, prev = previstoAte(M.tarefas, hoje);
+  const fimTarefas = datas[datas.length - 1] || null, fimObra = o.fimPrev || fimTarefas;
+  // a régua vai do início da primeira tarefa até o fim da última (ou até hoje, se algo atrasou)
+  const ini = datas[0] || hoje, fim = [fimTarefas || hoje, atrasadas.length ? hoje : ""].sort().pop(), total = diasEntre(ini, fim) + 1;
+  const pos = d => Math.max(0, Math.min(100, diasEntre(ini, d) / total * 100));
+  const semanas = Math.ceil(total / 7), passo = Math.max(1, Math.ceil(semanas / 9));
+  const riscos = Array.from({ length: Math.ceil(semanas / passo) }, (_, i) => somaDias(ini, i * passo * 7));
+  const temHoje = hoje >= ini && hoje <= fim;
+  const faixa = d => {
+    const a = d.tipo === "tarefa" ? d.inicioPrev : d.inicioCalc, b = d.tipo === "tarefa" ? d.fimPrev : d.fimCalc;
+    if (!a || !b || b < a) return `<em>sem prazo</em>`;
+    const av = d.tipo === "tarefa" ? (d.calc.avanco ?? 0) : (d.cons.ponderado ?? d.cons.mediaSimples ?? 0), x = pos(a), w = Math.max(.8, pos(somaDias(b, 1)) - x);
+    const atraso = d.tipo === "tarefa" && d.atrasada ? `<s style="left:${x + w}%;width:${Math.max(0, pos(somaDias(hoje, 1)) - x - w)}%"></s>` : "";
+    return `<i class="${d.tipo === "tarefa" ? "" : "g"} ${d.tipo === "tarefa" && d.atrasada ? "at" : ""}" style="left:${x}%;width:${w}%"><u style="width:${av}%"></u></i>${atraso}`;
+  };
+  const linhas = [];
+  const andar = lista => {
+    for (const id of lista) {
+      const d = M.der.get(id); if (!d) continue;
+      if (ids && !d.tarefas.some(t => ids.has(t.id))) continue;
+      const grupo = d.tipo !== "tarefa", aberto = grupo && (ids || u.cronAbertos.has(id));
+      const av = grupo ? (d.cons.ponderado ?? d.cons.mediaSimples) : d.calc.avanco;
+      const a = grupo ? d.inicioCalc : d.inicioPrev, b = grupo ? d.fimCalc : d.fimPrev;
+      const nAt = grupo ? d.cons.atrasadas : 0, atr = !grupo && d.atrasada ? diasEntre(d.fimPrev, hoje) : 0;
+      const sub = grupo ? (nAt && !aberto ? `<small class="r">${nAt} ${nAt === 1 ? "atrasada" : "atrasadas"}</small>` : "")
+        : atr ? `<small class="r">Atrasada há ${atr} ${atr === 1 ? "dia" : "dias"}</small>` : a && b ? `<small>${fmtData(a).slice(0, 5)} a ${fmtData(b).slice(0, 5)}</small>` : "";
+      linhas.push(`<button class="cg-l ${grupo ? "g" : ""}" style="--n:${d.nivel}" ${grupo ? `aria-expanded="${!!aberto}"` : ""} onclick="${grupo ? `GO.abrirEtapaCron('${esc(id)}')` : `GO.abrirItem('${esc(id)}')`}" title="${esc(`${d.descricao}${a && b ? ` · ${fmtData(a)} a ${fmtData(b)}` : ""}`)}">
+        <span class="cg-n">${grupo ? `<b class="cg-c">${aberto ? "▾" : "▸"}</b>` : ""}<span><span class="cg-d">${esc(grupo && d.descricao === d.descricao.toUpperCase() ? d.descricao.charAt(0) + d.descricao.slice(1).toLowerCase() : d.descricao)}</span>${sub}</span></span>
+        <span class="cg-b">${faixa(d)}</span><span class="cg-p">${av == null ? "—" : fmtPct(Math.round(av))}</span></button>`);
+      if (aberto) andar(d.filhos);
+    }
+  };
+  andar(M.raiz);
+  const dif = prev == null ? null : Math.round(feito) - Math.round(prev), falta = fimObra ? diasEntre(hoje, fimObra) : null, semPrazo = M.tarefas.filter(t => !t.inicioPrev || !t.fimPrev).length;
+  const botao = (k, n, t) => `<button class="ob-q ${u.cronFiltro === k ? "on" : ""} ${k === "atrasadas" && n ? "r" : ""}" aria-pressed="${u.cronFiltro === k}" onclick="GO.filtroCron('${k}')"><b>${n}</b><span>${t}</span></button>`;
+  $("obra-corpo").innerHTML = `
+  <div class="ob-qs cg-q">
+    <div class="ob-q"><b>${fmtPct(Math.round(feito))}</b><span>${dif == null ? "da obra pronta" : `pronta; o previsto para hoje era ${fmtPct(Math.round(prev))}`}</span></div>
+    ${botao("atrasadas", atrasadas.length, atrasadas.length === 1 ? "tarefa atrasada" : "tarefas atrasadas")}
+    ${botao("semana", semana.length, semana.length === 1 ? "tarefa nesta semana" : "tarefas nesta semana")}
+    <div class="ob-q"><b>${fimObra ? fmtData(fimObra).slice(0, 5) : "—"}</b><span>${falta == null ? "término não informado" : falta > 0 ? `término previsto, ${falta === 1 ? "falta 1 dia" : `faltam ${falta} dias`}` : falta === 0 ? "término previsto, é hoje" : feito >= 100 ? "término previsto" : `término previsto, passou ${-falta} ${falta === -1 ? "dia" : "dias"}`}</span></div>
+  </div>
+  <section class="go-sec cg">
+    <div class="cg-t"><h3>${u.cronFiltro === "atrasadas" ? "Tarefas atrasadas" : u.cronFiltro === "semana" ? "Tarefas desta semana" : "Etapas e tarefas"}</h3>${filtro ? `<button class="fn-link" onclick="GO.filtroCron('')">Ver tudo</button>` : `<button class="fn-link" onclick="GO.abrirTudoCron()">${u.cronAbertos.size ? "Fechar etapas" : "Abrir etapas"}</button>`}<span class="go-flex"></span>${trocaVisao()}</div>
+    <div class="cg-g">
+      <div class="cg-r"><span></span><span class="cg-b">${riscos.filter(d => !temHoje || Math.abs(pos(d) - pos(hoje)) > 8).map(d => `<small style="left:${pos(d)}%">${fmtData(d).slice(0, 5)}</small>`).join("")}</span><span></span></div>
+      <div class="cg-f" aria-hidden="true"><span></span><span class="cg-b">${riscos.map(d => `<i style="left:${pos(d)}%"></i>`).join("")}${temHoje ? `<b style="left:${(pos(hoje) + pos(somaDias(hoje, 1))) / 2}%"><small>hoje</small></b>` : ""}</span><span></span></div>
+      ${linhas.join("") || `<p class="ob-nada">Nenhuma tarefa aqui.</p>`}
+    </div>
+    <div class="cg-lg"><span><i class="f"></i>Feito</span><span><i></i>Previsto</span><span><i class="a"></i>Atraso</span>${semPrazo ? `<span>${semPrazo} ${semPrazo === 1 ? "tarefa sem prazo" : "tarefas sem prazo"}</span>` : ""}</div>
+  </section>`;
+}
+/** Traz etapas, tarefas e prazos do arquivo do orçamento para uma obra que ainda não tem tarefas. */
+function trazerCronograma() {
+  const o = obraAtual(); if (!o || !pode().gerir || S.itens.length) return;
+  let pk = null;
+  abrirModal({ titulo: "Trazer do orçamento", largura: "640px",
+    corpo: `<section class="cad-pk"><h4>Arquivo do orçamento</h4><div class="go-dica">É o arquivo “pacote-obra” que fica na pasta do orçamento.</div>
+      <label class="btn-export go-upload">Escolher arquivo<input type="file" id="tc-arq" accept=".json,application/json"></label><div id="tc-res"></div></section>
+      <div class="fgf" style="margin-top:14px"><label class="fl" for="tc-ini">Início da obra</label><input type="date" id="tc-ini" value="${esc(o.inicioPrev || "")}"></div><div class="go-erro" id="tc-err"></div>`,
+    rodape: `<button class="btn-cancel" onclick="GO.fecharModal()">Cancelar</button><button class="btn-save" id="tc-ok" disabled>Trazer</button>` });
+  const linhas = () => validarImportacao(pacoteParaLinhas(pk, $("tc-ini").value || null), { existentes: [], usuarios: S.usuarios });
+  const mostrar = () => {
+    if (!pk) return;
+    const n = t => pk.tarefas.filter(x => (["etapa", "subetapa"].includes(x.tipo) ? x.tipo : "tarefa") === t).length;
+    $("tc-res").innerHTML = `<div class="pk-t"><b>${esc((pk.origem || {}).proposta ? `Orçamento ${pk.origem.proposta}` : pk.obra.nome)}</b><span>${n("etapa")} etapas e ${n("tarefa")} tarefas</span></div>${previaCronograma(pk, $("tc-ini").value || null)}`;
+  };
+  $("tc-arq").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    pk = null; $("tc-ok").disabled = true; $("tc-err").textContent = ""; $("tc-res").innerHTML = "";
+    try {
+      const r = lerPacote(JSON.parse(await f.text())); if (r.erro) throw new Error(r.erro);
+      pk = r.pk; const v = linhas(), ruim = v.erroGeral || (v.linhas.find(L => L.erros.length) || { erros: [] }).erros[0];
+      if (ruim) { pk = null; throw new Error(ruim); }
+      mostrar(); $("tc-ok").disabled = false;
+    } catch (err) { $("tc-err").textContent = err instanceof SyntaxError ? "Este arquivo não é o pacote do orçamento." : err.message; }
+  };
+  $("tc-ini").onchange = () => { $("tc-err").textContent = ""; mostrar(); };
+  $("tc-ok").onclick = async () => {
+    if (!$("tc-ini").value) { $("tc-err").textContent = "Informe o início da obra: os prazos saem dele."; return; }
+    $("tc-ok").disabled = true;
+    try {
+      const inicio = $("tc-ini").value, v = linhas(), og = pk.origem || {}, cr = pk.cronograma || {};
+      const res = await gravarItens(o.id, v.linhas, [], (f, proc, tot) => { $("tc-err").textContent = `${f} de ${tot} gravados…`; });
+      const b = writeBatch(C.db);
+      if (pode().admin && (!o.inicioPrev || !o.fimPrev)) b.update(doc(C.db, "obras", o.id), { inicioPrev: o.inicioPrev || inicio, fimPrev: o.fimPrev || (Number(cr.semanas) ? fimDaSemana(inicio, Number(cr.semanas)) : null), atualizadoEm: serverTimestamp() });
+      regHist(b, o.id, { alvoTipo: "obra", alvoId: o.id, acao: "importar", resumo: `Cronograma do orçamento ${og.proposta || ""}: ${res.feitos} item(ns) incluído(s)`.replace("  ", " ") });
+      await b.commit().catch(e => console.error(e));
+      S.ui.cronAbertos = null; fecharModal(); toast(res.falhas.length ? `${res.falhas.length} item(ns) não entraram` : "Cronograma pronto"); desenhar();
+    } catch (e) { $("tc-err").textContent = erroMsg(e); $("tc-ok").disabled = false; }
+  };
+}
+
 function renderTarefas() {
+  if ((S.ui.visao ||= "cron") === "cron") return renderCronograma();
   const P = pode(), u = S.ui, M = S.modelo;
   const etapas = M.raiz.map(id => M.der.get(id)).filter(d => d.tipo === "etapa");
   const resps = [...new Set(S.itens.map(i => i.responsavelUid).filter(Boolean))];
@@ -1076,7 +1204,7 @@ function renderTarefas() {
   <div class="go-toolbar go-toolbar2">
     <button class="btn-sm" onclick="GO.expandir(true)">⊞ Expandir tudo</button><button class="btn-sm" onclick="GO.expandir(false)">⊟ Recolher tudo</button>
     <button class="btn-sm" onclick="GO.limparFiltros()">Limpar filtros</button>
-    <span class="go-flex"></span>
+    <span class="go-flex"></span>${trocaVisao()}
     ${P.gerir ? `<button class="btn-export" onclick="GO.importar()">⬆️ Importar planilha</button>` : ""}
     <button class="btn-export" onclick="GO.exportarXlsx()">⬇️ Excel</button>
     <button class="btn-export" onclick="GO.exportarPdf()">⬇️ PDF</button>
@@ -2226,7 +2354,7 @@ function renderPainel() {
   }
   const base = `#acompanhamento/${encodeURIComponent(S.obraId)}`;
   const listaT = arr => arr.length ? `<div class="go-mini">${arr.slice(0, 8).map(t => `<div onclick="GO.abrirItem('${esc(t.id)}')"><span><b>${esc(t.codigo)}</b> ${esc(t.descricao)}</span><span>${fmtData(t.fimPrev)} · ${fmtPct(t.calc.avanco)}</span></div>`).join("")}${arr.length > 8 ? `<div class="go-muted">+ ${arr.length - 8} outras</div>` : ""}</div>` : `<div class="go-muted">Nenhuma.</div>`;
-  $("obra-corpo").innerHTML = !c.total ? `<div class="obra-vazio"><div class="obra-vazio-ic">📋</div><h3>Sem tarefas cadastradas</h3><p>Cadastre a EAP em <a href="${base}/tarefas">Tarefas</a> (manualmente ou importando uma planilha) para ver os indicadores.</p></div>` : `
+  $("obra-corpo").innerHTML = !c.total ? `<div class="obra-vazio"><div class="obra-vazio-ic">📋</div><h3>Sem tarefas cadastradas</h3><p>Traga as tarefas do orçamento em <a href="${base}/tarefas">Cronograma</a> para ver os indicadores.</p></div>` : `
   <div class="go-kpis">
     <div class="go-kpi"><span>Total de tarefas</span><b>${c.total}</b></div>
     <div class="go-kpi"><span>Não iniciadas</span><b>${c.nao_iniciada}</b></div>
@@ -2242,7 +2370,7 @@ function renderPainel() {
   <section class="go-sec"><h3>Evolução da execução</h3><div id="pn-graf"><div class="go-muted">Carregando…</div></div>
     <div class="go-dica">Previsto = % de tarefas com término previsto até a data. A curva de avanço usa ${c.ponderado != null ? "os pesos atuais das tarefas" : "a média simples (sem pesos)"} e é reconstruída a partir dos lançamentos registrados no sistema.</div></section>
   <div class="go-cols">
-    <section class="go-sec"><h3>Avanço por etapa</h3>${etapas.map(e => { const ce = e.cons, cr = criterioAvanco(ce); return `<div class="go-etapa" onclick="location.hash='${base}/tarefas';GO.filtrarEtapa('${esc(e.id)}')">
+    <section class="go-sec"><h3>Avanço por etapa</h3>${etapas.map(e => { const ce = e.cons, cr = criterioAvanco(ce); return `<div class="go-etapa" onclick="location.hash='${base}/tarefas';GO.verEtapa('${esc(e.id)}')">
       <div class="go-etapa-t"><b>${esc(e.codigo)}</b> ${esc(e.descricao)}</div>
       <div class="go-etapa-b">${barra(ce.total ? cr.valor : 0)}<span class="go-pct">${ce.total ? fmtPct(cr.valor) + (ce.ponderado == null ? "*" : "") : "—"}</span></div>
       <div class="go-muted">${ce.concluida}/${ce.total} concluídas${ce.atrasadas ? ` · <span class="go-chip c-atraso">${ce.atrasadas} atrasada(s)</span>` : ""}</div></div>`; }).join("")}
@@ -2886,6 +3014,12 @@ window.GO = {
   abrirItem, excluirItem, mover, ajustarProducao, anexarItem, removerAnexoItem, carregarHistItem, baixarArquivo,
   alternar: id => { S.ui.abertos.has(id) ? S.ui.abertos.delete(id) : S.ui.abertos.add(id); renderLinhas(); },
   expandir: tudo => { S.ui.abertos = tudo ? new Set(S.itens.filter(i => i.tipo !== "tarefa").map(i => i.id)) : new Set(); renderLinhas(); },
+  visaoTarefas: v => { S.ui.visao = v; renderTarefas(); },
+  filtroCron: k => { S.ui.cronFiltro = S.ui.cronFiltro === k ? "" : k; renderCronograma(); },
+  abrirEtapaCron: id => { const a = S.ui.cronAbertos; if (S.ui.cronFiltro) return; a.has(id) ? a.delete(id) : a.add(id); renderCronograma(); },
+  abrirTudoCron: () => { S.ui.cronAbertos = S.ui.cronAbertos.size ? new Set() : new Set(S.itens.filter(i => i.tipo !== "tarefa").map(i => i.id)); renderCronograma(); },
+  trazerCronograma,
+  verEtapa: id => { Object.assign(S.ui, { visao: "cron", cronFiltro: "", cronAbertos: new Set([id]) }); },
   limparFiltros: () => { Object.assign(S.ui, { busca: "", situacao: "", resp: "", etapa: "", prazo: "", soEtapas: false, ocultarConcluidas: false, limite: 600 }); renderTarefas(); },
   filtrarEtapa: id => { S.ui.etapa = id; },
   maisLinhas: () => { S.ui.limite += 600; renderLinhas(); },
@@ -2929,6 +3063,14 @@ function injetarCss() {
 .ob-sec{margin-bottom:28px;scroll-margin-top:90px}.ob-sec h3{font:700 18px Sora,Archivo,sans-serif;letter-spacing:-.02em;color:#21214F;margin:0 0 12px}.ob-sec h3 span{display:inline-block;margin-left:6px;font:700 12px/1 Archivo,sans-serif;letter-spacing:0;background:#E6EDF8;border-radius:99px;padding:5px 10px;vertical-align:middle}.ob-nada{font-size:13.5px;color:#535A77;margin:8px 0 0}.ob-nada a{color:var(--vs-blue-light);font-weight:600}
 .ob-cl{background:#fff;border-radius:16px;padding:18px 20px;box-shadow:0 1px 2px rgba(33,33,79,.05),0 8px 24px -12px rgba(33,33,79,.16)}.ob-cl-n{display:flex;align-items:center;gap:12px;font-size:15px;margin-bottom:8px}.ob-cl-n i{flex:none;width:38px;height:38px;border-radius:12px;background:#D4EEFF;display:grid;place-items:center;font:700 16px Sora,Archivo,sans-serif}
 .ob-cl a{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #EDF1F7;font-size:13px;color:#21214F;text-decoration:none}.ob-cl a:hover span:first-child{text-decoration:underline}.ob-cl a .go-sit{flex:none}
+.cg-q{grid-template-columns:1.25fr 1fr 1fr 1.25fr;margin-bottom:16px}.cg-q .ob-q{background:#fff}.cg-q>.ob-q:first-child{background:#21214F}.cg-q>.ob-q:first-child :is(b,span){color:#fff}.cg-q div.ob-q{cursor:default}.cg-q .ob-q.r b{color:#C0392B}.cg-q .ob-q.on{box-shadow:0 0 0 2px var(--vs-blue)}
+.cg-t{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}.cg-t h3{margin:0}.cg-t .fn-link{padding:0}.cg-v{display:inline-flex;background:#E6EDF8;border-radius:12px;padding:3px}.cg-v button{border:none;background:none;font:600 13px Archivo,sans-serif;color:#434A68;padding:7px 14px;border-radius:9px;cursor:pointer}.cg-v button.on{background:#fff;color:#21214F;box-shadow:0 1px 3px rgba(33,33,79,.15)}
+.cg-g{position:relative;padding-top:4px}.cg-r,.cg-f,.cg-l{display:grid;grid-template-columns:minmax(0,34%) minmax(0,1fr) 46px;gap:14px;align-items:center;width:100%}.cg-r{height:30px}.cg-r small{position:absolute;top:-6px;font-size:11.5px;color:#5D6480;white-space:nowrap}.cg-b{position:relative;display:block;height:14px}
+.cg-f{position:absolute;inset:26px 0 0;height:auto;pointer-events:none;align-items:stretch}.cg-f .cg-b{height:100%}.cg-f i{position:absolute;top:0;bottom:0;border-left:1px solid #EDF1F7}.cg-f b{position:absolute;top:0;bottom:0;border-left:2px solid #21214F;z-index:2}.cg-f b small{position:absolute;top:-24px;left:-1px;transform:translateX(-50%);background:#21214F;color:#fff;font-size:11px;font-weight:600;border-radius:99px;padding:2px 8px}
+.cg-l{position:relative;border:none;background:none;font-family:inherit;text-align:left;color:#21214F;cursor:pointer;min-height:44px;padding:5px 0;border-radius:10px}.cg-l:hover{background:rgba(44,116,221,.06)}.cg-l.g{border-radius:0;min-height:48px;border-top:1px solid #EDF1F7}.cg-n{display:flex;gap:8px;align-items:flex-start;padding-left:calc(var(--n)*20px);min-width:0}.cg-n>span{min-width:0;flex:1}.cg-d{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13.5px;line-height:1.3}.cg-l.g .cg-d{font-weight:700;font-size:14px}.cg-c{color:var(--vs-blue);width:14px;font-size:13px;line-height:1.4}.cg-n small{display:block;font-size:12px;color:#5D6480;margin-top:1px}.cg-n small.r{color:#B03024;font-weight:600}
+.cg-l .cg-b i{position:absolute;top:0;bottom:0;border-radius:99px;background:#BFD9F8;overflow:hidden}.cg-l .cg-b i u{display:block;height:100%;background:var(--vs-blue)}.cg-l .cg-b i.g{top:3px;bottom:3px;background:#C9CEDF}.cg-l .cg-b i.g u{background:#21214F}.cg-l .cg-b s{position:absolute;top:5px;height:4px;background:#D9503F;border-radius:0 99px 99px 0}.cg-b em{font-style:normal;font-size:12px;color:#5D6480}.cg-p{text-align:right;font-size:13px;font-weight:600}
+.cg-lg{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;font-size:12.5px;color:#5D6480}.cg-lg i{display:inline-block;width:18px;height:8px;border-radius:99px;background:#BFD9F8;margin-right:6px}.cg-lg i.f{background:var(--vs-blue)}.cg-lg i.a{background:#D9503F;height:4px;vertical-align:middle}.cg-vz{display:flex;gap:10px;justify-content:center;margin-top:16px;flex-wrap:wrap}
+@media(max-width:760px){.cg-q{grid-template-columns:1fr 1fr}.cg-r,.cg-f,.cg-l{grid-template-columns:minmax(0,1fr) 42px;gap:4px 10px}.cg-r>span:first-child,.cg-f>span:first-child{display:none}.cg-n{grid-column:1/3}.cg-l .cg-b{margin-left:calc(var(--n)*0px)}.cg-r small:nth-child(even){display:none}.cg-t .go-flex{display:none}.cg-f b{z-index:0;border-left-color:#C5CDE0}}
 @media(max-width:700px){.ob-qs{gap:8px}.ob-q{padding:14px 12px}.ob-q b{font-size:28px}.ob-q span{font-size:12px}}
 .go-tirar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.go-tirar h3{margin-bottom:2px}.go-tirar .go-dica{margin:0}
 .go-guard{margin-top:22px;max-width:760px}.go-guard .go-membro{background:#fff;padding:12px 14px;border-radius:12px;margin-top:6px}
