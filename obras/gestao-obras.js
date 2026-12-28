@@ -628,7 +628,10 @@ function lerMembros(raiz) {
   return { membros, membrosUids: Object.keys(membros) };
 }
 
-async function novaObra() {
+/** pre (opcional, vem do Comercial): { pacote, nomeArquivo, numero, nome, cliente, propostaId, aoCriar(id, nome) }. */
+async function novaObra(pre) {
+  if (!pre || typeof pre !== "object" || !pre.propostaId) pre = null;
+  if (pre) for (let i = 0; i < 30 && !S.usuarios.length; i++) await new Promise(r => setTimeout(r, 100));
   let pacote = null;   // pacote do orçamento carregado (cadastro automático)
   const pkHtml = `<section class="go-sec" id="pk-box"><h3>🤖 Cadastro automático a partir do orçamento</h3>
     <div class="go-dica" style="margin:0 0 8px">No chat, peça: <b>“monta o pacote da obra do orçamento NNN/AA”</b>. O Claude lê a proposta e o cronograma e gera o arquivo <b>pacote-obra-….json</b>. Escolha-o aqui: o formulário é preenchido e as etapas e tarefas nascem com quantidade, unidade, peso (valor orçado) e prazo — prontas para o RDO.</div>
@@ -644,11 +647,10 @@ async function novaObra() {
   };
   $("ob-ini").addEventListener("change", sugerirFim);
   $("ob-fim").addEventListener("input", () => { $("ob-fim").dataset.auto = "0"; });
-  $("pk-arq").onchange = async e => {
-    const f = e.target.files[0]; if (!f) return;
+  const carregarPacote = async (nomeArq, ler) => {
     const box = $("pk-res"); pacote = null;
     try {
-      const r = lerPacote(JSON.parse(await f.text()));
+      const r = lerPacote(JSON.parse(await ler()));
       if (r.erro) throw new Error(r.erro);
       const prev = validarImportacao(pacoteParaLinhas(r.pk, null), { existentes: [], usuarios: S.usuarios });
       if (prev.erroGeral) throw new Error(prev.erroGeral);
@@ -661,14 +663,36 @@ async function novaObra() {
       sugerirFim();
       const n = t => prev.linhas.filter(L => L.tipo === t).length, valor = prev.linhas.reduce((m, L) => m + (L.tipo === "tarefa" ? (L.pesoN || 0) : 0), 0);
       const cr = pacote.cronograma || {}, og = pacote.origem || {};
-      box.innerHTML = `<div class="go-ok-box" style="margin-top:8px">✔ <b>${esc(f.name)}</b> carregado${og.proposta ? ` · proposta ${esc(og.proposta)}` : ""}<br>${n("etapa")} etapa(s) · ${n("subetapa")} subetapa(s) · ${n("tarefa")} tarefa(s) · valor orçado ${BRL.format(valor)}${cr.semanas ? ` · ${cr.semanas} semana(s) de cronograma` : ""}<br>
+      box.innerHTML = `<div class="go-ok-box" style="margin-top:8px">✔ <b>${esc(nomeArq)}</b> carregado${og.proposta ? ` · proposta ${esc(og.proposta)}` : ""}<br>${n("etapa")} etapa(s) · ${n("subetapa")} subetapa(s) · ${n("tarefa")} tarefa(s) · valor orçado ${BRL.format(valor)}${cr.semanas ? ` · ${cr.semanas} semana(s) de cronograma` : ""}<br>
         ${Number(og.valorGlobal) > 0 && Math.abs(valor - Number(og.valorGlobal)) > 1 ? `<span style="color:var(--vs-red)">⚠ A soma das tarefas difere do valor global da proposta (${BRL.format(Number(og.valorGlobal))}). Confira antes de cadastrar.</span><br>` : ""}
         ${cr.semanas ? ($("ob-ini").value ? "As datas das tarefas serão calculadas a partir do início previsto." : "<b>Preencha o início previsto</b> abaixo para as tarefas receberem datas (sem ele, entram sem prazo).") : "O pacote não traz cronograma: as tarefas entram sem prazo."}</div>`;
     } catch (err) { box.innerHTML = `<div class="go-erro">${esc(err.message || String(err))}</div>`; }
   };
+  $("pk-arq").onchange = e => { const f = e.target.files[0]; if (f) carregarPacote(f.name, () => f.text()); };
+  if (pre) {
+    const chave = v => { const m = String(v || "").match(/(\d{1,4})\s*[\/.-]\s*(\d{2,4})/); return m ? `${Number(m[1])}/${m[2].slice(-2)}` : ""; };
+    const ja = chave(pre.numero) && S.obras.find(o => !o.legado && o.origemOrcamento && chave(o.origemOrcamento.proposta) === chave(pre.numero));
+    if (ja) {
+      const av = document.createElement("div"); av.className = "go-ok-box";
+      av.innerHTML = `A obra <b>${esc(ja.nome)}</b> já foi cadastrada com a proposta ${esc(pre.numero)}. <button class="btn-save" id="ob-usar" style="margin-top:8px">Usar essa obra</button>`;
+      $("pk-box").before(av);
+      $("ob-usar").onclick = async () => {
+        $("ob-usar").disabled = true;
+        try { await pre.aoCriar(ja.id, ja.nome); fecharModal(); toast("Proposta ligada à obra"); location.hash = `#acompanhamento/${ja.id}/painel`; }
+        catch (e) { $("ob-err").textContent = erroMsg(e); $("ob-usar").disabled = false; }
+      };
+    }
+    if (pre.nome) { $("ob-nome").value = pre.nome; $("ob-nome").dispatchEvent(new Event("input")); }
+    if (pre.pacote) await carregarPacote(pre.nomeArquivo || "Arquivo do orçamento", async () => pre.pacote);
+  }
   $("ob-salvar").onclick = async () => {
     const { d, erro } = lerFormObra();
     if (erro) { $("ob-err").textContent = erro; return; }
+    if (pacote && pacote.cronograma && pacote.cronograma.semanas && !d.inicioPrev && !$("ob-salvar").dataset.semData) {
+      $("ob-salvar").dataset.semData = "1";
+      $("ob-err").textContent = "Falta o início previsto: sem ele, as tarefas ficam sem prazo. Preencha a data ou clique em Cadastrar obra de novo para seguir sem prazo.";
+      return;
+    }
     let linhasValidas = [];
     if (pacote) {
       const v = validarImportacao(pacoteParaLinhas(pacote, d.inicioPrev), { existentes: [], usuarios: S.usuarios });
@@ -682,7 +706,7 @@ async function novaObra() {
       const og = (pacote && pacote.origem) || {};
       const origem = pacote ? { origemOrcamento: { proposta: String(og.proposta || ""), cliente: String(og.cliente || ""), arquivo: String(og.arquivo || ""), data: String(og.data || ""), valorGlobal: Number(og.valorGlobal) || null } } : {};
       const b = writeBatch(C.db);
-      b.set(doc(C.db, "obras", id), { ...d, ...origem, membros: {}, membrosUids: [], criadoEm: serverTimestamp(), criadoPor: uid(), atualizadoEm: serverTimestamp() });
+      b.set(doc(C.db, "obras", id), { ...d, ...origem, ...(pre ? { propostaId: pre.propostaId } : {}), membros: {}, membrosUids: [], criadoEm: serverTimestamp(), criadoPor: uid(), atualizadoEm: serverTimestamp() });
       regHist(b, id, { alvoTipo: "obra", alvoId: id, acao: "criar", resumo: pacote ? `Obra cadastrada a partir do orçamento ${og.proposta || ""}`.trim() : "Obra cadastrada" });
       await b.commit();
       let aviso = "";
@@ -695,6 +719,7 @@ async function novaObra() {
         await bh.commit().catch(() => {});
         aviso = res.falhas.length ? ` — ${res.falhas.length} item(ns) falharam, use Tarefas › Importar` : ` com ${res.feitos} etapa(s)/tarefa(s)`;
       }
+      if (pre) await pre.aoCriar(id, d.nome).catch(e => { console.error(e); aviso += " (a proposta não foi atualizada)"; });
       fecharModal(); toast(`Obra cadastrada${aviso} — defina a equipe`);
       location.hash = `#acompanhamento/${id}/cadastro`;
     } catch (e) { $("ob-err").textContent = erroMsg(e); $("ob-salvar").disabled = false; }

@@ -268,6 +268,7 @@
       return (cl2?.contatos||[]).find(ct=>ct.id===cb.value);
     }).filter(Boolean);
     const dados={
+      numero: normNumero(document.getElementById('f-numero').value),
       titulo, cliente,
       valor: valorToFloat(document.getElementById('f-valor').value),
       revisoes: window._revisoesProposta || [],
@@ -289,13 +290,14 @@
       const hist=old?.hist||[];
       if (old?.etapa!==etapa) hist.push({txt:'Movida para '+STAGE_SHORT[etapa],ts:nowStr()});
       hist.push({txt:'Proposta editada',ts:nowStr()});
-      const extraEdit={};
-      if(Number(etapa)===6&&!old?.dataGanho){extraEdit.dataGanho=nowStr();extraEdit.mesGanho=`${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}`;}
-      if(Number(etapa)===7&&!old?.dataPerdido){extraEdit.dataPerdido=nowStr();extraEdit.mesPerdido=`${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}`;}
+      const extraEdit=old?datasDaEtapa(old,etapa):{};
+      // A data digitada no formulário vale mais que a automática
+      if('data' in extraEdit&&dados.data&&dados.data!==(old.data||'')) delete extraEdit.data;
       await updateDoc(doc(db,'propostas',editIdx),{...dados,hist,...extraEdit});
       showToast('Proposta atualizada!');
     } else {
-      await addDoc(collection(db,'propostas'),{...dados,hist:[{txt:'Proposta criada',ts:nowStr()}],followups:[],criadoEm:serverTimestamp()});
+      if(etapa===4&&!dados.data) dados.data=hojeLocal();
+      await addDoc(collection(db,'propostas'),{...dados,...datasDaEtapa({etapa},etapa),hist:[{txt:'Proposta criada',ts:nowStr()}],followups:[],criadoEm:serverTimestamp()});
       showToast('Proposta criada!');
     }
     closeModal('modal-proposta');
@@ -307,26 +309,42 @@
     delId=null;closeModal('confirm-del');
   };
 
-  window.moverProposta=async(id,novaEtapa)=>{
+  // Datas que acompanham a etapa: envio (ao sair do orçamento), ganho e perda.
+  const ETAPAS_ENVIADA=[4,0,5];
+  function datasDaEtapa(p,nova){
+    nova=Number(nova);const de=Number(p.etapa),x={};
+    const mes=`${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}`;
+    if(ETAPAS_ENVIADA.includes(nova)&&[1,2,3].includes(de)) x.data=hojeLocal();
+    else if(nova===4&&de!==4&&!dataEnvio(p)) x.data=hojeLocal();
+    if(nova===6&&(de!==6||!p.dataGanho)){x.dataGanho=nowStr();x.mesGanho=mes;}
+    if(nova===7&&(de!==7||!p.dataPerdido)){x.dataPerdido=nowStr();x.mesPerdido=mes;}
+    if(nova!==6&&p.dataGanho){x.dataGanho=null;x.mesGanho=null;}
+    if(nova!==7&&p.dataPerdido){x.dataPerdido=null;x.mesPerdido=null;x.motivoPerda=null;x.motivoPerdaObs=null;}
+    return x;
+  }
+
+  window.moverProposta=async(id,novaEtapa,extra={})=>{
     const p=propostas.find(x=>x.id===id);
-    if(!p||p.etapa===novaEtapa)return;
-    const hist=[...(p.hist||[]),{txt:'Movida para '+STAGE_SHORT[novaEtapa],ts:nowStr()}];
-    const extra={};
-    if(Number(novaEtapa)===6&&!p.dataGanho){extra.dataGanho=nowStr();extra.mesGanho=`${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}`;}
-    if(Number(novaEtapa)===7&&!p.dataPerdido){extra.dataPerdido=nowStr();extra.mesPerdido=`${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}`;}
-    await updateDoc(doc(db,'propostas',id),{etapa:novaEtapa,hist,...extra});
+    if(!p||Number(p.etapa)===Number(novaEtapa))return false;
+    const hist=[...(p.hist||[]),{txt:'Movida para '+STAGE_SHORT[novaEtapa]+(extra.motivoPerda?` (motivo: ${extra.motivoPerda})`:''),ts:nowStr()}];
+    try{ await updateDoc(doc(db,'propostas',id),{etapa:Number(novaEtapa),hist,...datasDaEtapa(p,novaEtapa),...extra}); }
+    catch(e){ console.error(e); showToast('Não foi possível salvar. Tente de novo.'); return false; }
     showToast('Movida para '+STAGE_SHORT[novaEtapa]);
+    return true;
   };
 
   window.openEditModal=(id)=>{
     editIdx=id;
     const p=propostas.find(x=>x.id===id);
     if(!p)return;
-    document.getElementById('modal-prop-title').textContent='Editar proposta';
+    document.getElementById('modal-prop-title').textContent='Proposta'+(p.numero?' '+p.numero:'');
+    document.getElementById('f-numero').value=p.numero||'';
+    document.getElementById('f-acoes').style.display='flex';
     document.getElementById('f-titulo').value=p.titulo||'';
     document.getElementById('f-valor').value=p.valor?(Number(p.valor)).toLocaleString('pt-BR',{minimumFractionDigits:2}):'';
     document.getElementById('f-etapa').value=p.etapa??0;
-    document.getElementById('f-data').value=p.data||'';
+    document.getElementById('f-data').value=(ETAPAS_ENVIADA.includes(Number(p.etapa))&&dataEnvio(p))||p.data||'';
+    rotuloData();
     document.getElementById('f-obs').value=p.obs||'';
     window._revisoesProposta = p.revisoes ? [...p.revisoes] : [];
     renderRevisoesProposta();
@@ -341,10 +359,13 @@
     window._revisoesProposta=[];
     renderRevisoesProposta();
     document.getElementById('modal-prop-title').textContent='Nova proposta';
+    document.getElementById('f-numero').value='';
+    document.getElementById('f-acoes').style.display='none';
     document.getElementById('f-titulo').value='';
     document.getElementById('f-valor').value='';
-    document.getElementById('f-etapa').value='0';
+    document.getElementById('f-etapa').value='2';
     document.getElementById('f-data').value='';
+    rotuloData();
     document.getElementById('f-obs').value='';
     document.querySelectorAll('.prod-check').forEach(cb=>cb.checked=false);
     populateClienteSelect();
@@ -804,64 +825,227 @@
     document.getElementById('modal-hist').classList.add('open');
   };
 
-  // ---- KANBAN ----
+  // ---- FUNIL (por etapa e por cliente) ----
+  const escH=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const semAcento=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  function hojeLocal(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+  const diaMes=iso=>{const [a,m,d]=iso.split('-');return `${d}/${m}`+(a!==hojeLocal().slice(0,4)&&diasDesde(iso)>330?'/'+a:'');};
+  function diasDesde(iso){const n=t=>{const [a,m,d]=t.split('-').map(Number);return Date.UTC(a,m-1,d);};return Math.round((n(hojeLocal())-n(iso))/864e5);}
+  /** "Orc 260-26" ou "260/2026" vira "260/26". Sem número, devolve o texto limpo. */
+  function normNumero(v){const t=String(v||'').trim();const m=t.match(/(\d{1,4})\s*[\/.-]\s*(\d{2,4})(?!\d)/);return m?`${m[1].padStart(3,'0')}/${m[2].slice(-2)}`:t;}
+  const valorAtual=p=>{const r=p.revisoes||[];return Number(r.length?r[r.length-1].valor:p.valor)||0;};
+  const reais=v=>'R$ '+Number(v).toLocaleString('pt-BR',{minimumFractionDigits:Number.isInteger(Number(v))?0:2,maximumFractionDigits:2});
+  /** Data real do envio: a informada na proposta ou, se ela ainda não chegou, o dia em que foi movida para Enviados. */
+  function dataEnvio(p){
+    if(/^\d{4}-\d{2}-\d{2}$/.test(p.data||'')&&p.data<=hojeLocal()) return p.data;
+    const h=(p.hist||[]).filter(x=>/^Movida para Enviados/.test(x.txt||'')).pop();
+    const m=h&&String(h.ts||'').match(/(\d{2})\/(\d{2})\/(\d{4})/);
+    return m?`${m[3]}-${m[2]}-${m[1]}`:'';
+  }
+  const ORDEM_FUNIL=[2,4,0,5,6,7];
+  const colunaDe=p=>{const e=Number(p.etapa);return e===1||e===3?2:e;};
+  const podeCadastrarObra=()=>currentUserRole==='admin';
+
+  function situacaoHtml(p){
+    const e=Number(p.etapa),id=escH(p.id);
+    if(e===6){
+      if(p.obraId) return `<a class="fn-link" href="#acompanhamento/${encodeURIComponent(p.obraId)}/painel" onclick="event.stopPropagation()">Ver a obra →</a>`;
+      return podeCadastrarObra()?`<button class="fn-link" onclick="event.stopPropagation();cadastrarObraDaProposta('${id}')">Cadastrar a obra →</button>`:'';
+    }
+    if(e===7) return p.motivoPerda?`<div class="fn-motivo">Motivo: ${escH(p.motivoPerda.toLowerCase())}${p.motivoPerdaObs?` (${escH(p.motivoPerdaObs)})`:''}</div>`
+      :`<button class="fn-link" onclick="event.stopPropagation();abrirPerdeu('${id}')">Informar o motivo</button>`;
+    if(ETAPAS_ENVIADA.includes(e)){
+      const d=dataEnvio(p);
+      if(!d) return `<div class="fn-envio">${p.data?'Envio previsto para '+diaMes(p.data):'Sem data de envio'}</div>`;
+      const n=diasDesde(d);
+      return `<div class="fn-envio">Enviada em ${diaMes(d)} <b>${n===0?'hoje':n===1?'há 1 dia':`há ${n} dias`}</b></div>`;
+    }
+    if(p.data){const n=diasDesde(p.data);return `<div class="fn-envio ${n>0?'atraso':''}">Enviar até ${diaMes(p.data)}${n===-1?' (amanhã)':n===0?' (hoje)':n>0?' (atrasada)':''}</div>`;}
+    return '';
+  }
+
+  let _funilVer='etapa';
+  window.verFunil=v=>{_funilVer=v;renderKanban();};
+
   window.renderKanban=function(){
     updateMetrics();
+    const busca=semAcento(document.getElementById('funil-filtro-nome')?.value);
+    const lista=propostas.filter(p=>!p.arquivada&&(!busca||semAcento([p.numero,p.titulo,p.cliente].join(' ')).includes(busca)));
+    ['etapa','cliente'].forEach(v=>{
+      const on=v===_funilVer,b=document.getElementById('fn-btn-'+v);
+      b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);
+      document.getElementById('fn-'+v).style.display=on?'block':'none';
+    });
+    if(_funilVer==='cliente') renderPorCliente(lista); else renderPorEtapa(lista);
+    renderDashboard();
+  };
+
+  function renderPorEtapa(lista){
     const board=document.getElementById('kanban-board');board.innerHTML='';
-    const hoje=new Date().toISOString().split('T')[0];
-    const filtroSel=document.getElementById('funil-filtro-cliente');
-    const filtroCliente=filtroSel?filtroSel.value:'';
-    if(filtroSel){
-      const nomes=[...new Set(propostas.filter(p=>!p.arquivada&&p.cliente).map(p=>p.cliente))].sort();
-      filtroSel.innerHTML='<option value="">Todos os clientes</option>'+nomes.map(n=>`<option value="${n}">${n}</option>`).join('');
-      if(filtroCliente) filtroSel.value=filtroCliente;
-    }
-    const KANBAN_ORDER=[2,4,5,0,6,7];
-    KANBAN_ORDER.forEach(si=>{
-      const label=STAGE_SHORT[si];
-      const filtroNome=document.getElementById('funil-filtro-nome')?.value.toLowerCase().trim()||'';
-      const cards=propostas.filter(p=>Number(p.etapa)===si&&!p.arquivada&&(!filtroCliente||p.cliente===filtroCliente)&&(!filtroNome||(p.titulo||'').toLowerCase().includes(filtroNome)||(p.cliente||'').toLowerCase().includes(filtroNome)));
+    ORDEM_FUNIL.forEach(si=>{
+      const cards=lista.filter(p=>colunaDe(p)===si),soma=cards.reduce((a,p)=>a+valorAtual(p),0);
       const col=document.createElement('div');col.className='stage';col.dataset.stage=si;
       col.addEventListener('dragover',e=>{e.preventDefault();col.classList.add('drag-over');});
       col.addEventListener('dragleave',()=>col.classList.remove('drag-over'));
-      col.addEventListener('drop',e=>{e.preventDefault();col.classList.remove('drag-over');const id=dragId||e.dataTransfer.getData('text/plain');if(id)window.moverProposta(id,si);dragId=null;});
-      let html=`<div class="sth"><div class="stl"><span class="dot" style="background:${DOTS[si]}"></span><span class="stn">${label}</span></div><span class="stc">${cards.length}</span></div>`;
-      cards.forEach(c=>{
-        const atrasado=c.data&&c.data<hoje&&c.etapa<6;
-        const amanha=new Date();amanha.setDate(amanha.getDate()+1);
-        const amanhaStr=amanha.toISOString().split('T')[0];
-        const proxEnvio=c.data&&c.data===amanhaStr&&c.etapa<6;
-        const fups=c.followups||[];const proxFu=fups.filter(f=>f.dataAgenda&&f.dataAgenda>=hoje).sort((a,b)=>a.dataAgenda.localeCompare(b.dataAgenda))[0];
-        const revs=c.revisoes&&c.revisoes.length?c.revisoes:[];
-        const lastRev=revs.length?revs[revs.length-1]:null;
-        const valorDisplay=lastRev?lastRev.valor:(c.valor||0);
-        const revLabel=lastRev?lastRev.rev:'Rev00';
-        const cardCl=clientes.find(x=>x.nome===c.cliente);
-        const cardUnidade=cardCl?.unidade||'';
-        html+=`<div class="card ${proxEnvio?'card-prox-envio':''}" draggable="true" data-id="${c.id}" ondragstart="startDrag(event,'${c.id}')" ondragend="endDrag(event)">
-          <div class="card-title">${c.titulo}</div>
-          <div class="card-client">${c.cliente}${cardUnidade?`<span class="card-unidade"> — ${cardUnidade}</span>`:''}</div>
-          ${c.compradorNome?`<div class="card-comprador">👤 ${c.compradorNome}</div>`:''}
-          <div class="card-valor-row">
-            <span class="card-value"><span class="rev-chip">${revLabel}</span> R$ ${Number(valorDisplay).toLocaleString('pt-BR')}</span>
-          </div>
-          <div class="card-actions-row">
-            <div class="card-actions">
-              <button class="card-btn fu-btn" onclick="abrirFollowup('${c.id}')" title="Follow-up">📅</button>
-              <button class="card-btn" onclick="openHist('${c.id}')" title="Histórico">📋</button>
-              <button class="card-btn" onclick="openEditModal('${c.id}')" title="Editar">✎</button>
-              <button class="card-btn del" onclick="abrirConfirmacaoExclusao('${c.id}')" title="Excluir">✕</button>
-            </div>
-          </div>
-          ${proxFu?`<div class="card-followup">📅 ${formatDateBR(proxFu.dataAgenda)}: ${proxFu.desc}</div>`:''}
-          ${atrasado?'<div class="card-alert">⚠ Atrasado</div>':''}
-          ${proxEnvio?'<div class="card-envio-alert">📨 Envio amanhã!</div>':''}
-        </div>`;
-      });
-      col.innerHTML=html;board.appendChild(col);
+      col.addEventListener('drop',e=>{e.preventDefault();col.classList.remove('drag-over');const id=dragId||e.dataTransfer.getData('text/plain');dragId=null;if(id)soltarEm(id,si);});
+      col.innerHTML=`<div class="sth"><div class="stl"><span class="dot" style="background:${DOTS[si]}"></span><span class="stn">${STAGE_SHORT[si]}</span></div><span class="stc">${cards.length}</span></div>
+        <div class="fn-soma">${soma?reais(soma):''}</div>`+cards.map(p=>{
+        const id=escH(p.id),v=valorAtual(p),revs=p.revisoes||[];
+        return `<div class="card" style="border-left-color:${DOTS[si]}" draggable="true" tabindex="0" data-id="${id}" ondragstart="startDrag(event,'${id}')" ondragend="endDrag(event)" onclick="openEditModal('${id}')" onkeydown="if(event.key==='Enter'&&event.target===this)openEditModal('${id}')">
+          ${p.numero||revs.length?`<div class="fn-no">${escH(p.numero||'')}${revs.length?`${p.numero?' · ':''}${escH(revs[revs.length-1].rev)}`:''}</div>`:''}
+          <div class="card-title">${escH(p.titulo)}</div>
+          <div class="card-client">${escH(p.cliente)}</div>
+          <div class="card-value">${v?reais(v):'Valor a definir'}</div>
+          ${situacaoHtml(p)}
+          ${ETAPAS_ENVIADA.includes(si)?`<div class="fn-resp"><button class="fn-g" onclick="event.stopPropagation();marcarGanhou('${id}')">Ganhou</button><button class="fn-p" onclick="event.stopPropagation();abrirPerdeu('${id}')">Perdeu</button></div>`:''}
+        </div>`;}).join('');
+      board.appendChild(col);
     });
-    renderAgenda();
-    renderDashboard();
+  }
+
+  function renderPorCliente(lista){
+    const grupos=new Map();
+    lista.forEach(p=>{const k=semAcento(p.cliente);if(!grupos.has(k))grupos.set(k,{nome:p.cliente||'Sem cliente',ps:[]});grupos.get(k).ps.push(p);});
+    document.getElementById('fn-cliente').innerHTML=[...grupos.values()].sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR')).map(g=>{
+      const ps=g.ps.sort((a,b)=>ORDEM_FUNIL.indexOf(colunaDe(a))-ORDEM_FUNIL.indexOf(colunaDe(b)));
+      return `<div class="fn-cl"><div class="fn-cl-h"><b>${escH(g.nome)}</b><span>${ps.length} ${ps.length===1?'proposta':'propostas'}</span></div>${ps.map(p=>{
+        const e=colunaDe(p),v=valorAtual(p),id=escH(p.id);
+        return `<div class="fn-li" tabindex="0" onclick="openEditModal('${id}')" onkeydown="if(event.key==='Enter'&&event.target===this)openEditModal('${id}')"><span class="fn-no">${escH(p.numero||'')}</span><span class="ti">${escH(p.titulo)}</span><span class="et"><i style="background:${DOTS[e]}"></i>${STAGE_SHORT[e]}</span><span>${situacaoHtml(p)||(e===2?'Ainda não enviada':'')}</span><span class="va">${v?reais(v):'Valor a definir'}</span></div>`;
+      }).join('')}</div>`;
+    }).join('')||'<div class="empty">Nenhuma proposta encontrada.</div>';
+  }
+
+  window.rotuloData=()=>{
+    const e=Number(document.getElementById('f-etapa').value);
+    document.getElementById('f-data-rotulo').textContent=e===2?'Enviar até':'Data de envio da proposta';
+  };
+  window.acaoProposta=(qual)=>{
+    const id=editIdx;if(!id)return;
+    closeModal('modal-proposta');
+    if(qual==='hist')openHist(id);else if(qual==='contato')abrirFollowup(id);else abrirConfirmacaoExclusao(id);
+  };
+
+  // ---- GANHOU / PERDEU ----
+  function soltarEm(id,etapa){
+    const p=propostas.find(x=>x.id===id);
+    if(!p||colunaDe(p)===etapa)return;
+    if(etapa===6)marcarGanhou(id);else if(etapa===7)abrirPerdeu(id);else moverProposta(id,etapa);
+  }
+  window.marcarGanhou=async(id)=>{
+    const p=propostas.find(x=>x.id===id);
+    if(!p||!await moverProposta(id,6)||p.obraId||!podeCadastrarObra())return;
+    document.getElementById('ganhou-txt').innerHTML=`<b>${escH(p.titulo)}</b> foi para Ganho. ${p.pacoteObra?'O cadastro da obra já vem com as etapas, tarefas e valores do orçamento. Falta só a data de início.':'Esta proposta não tem o arquivo do orçamento. Você pode escolher o arquivo ou preencher a obra à mão.'}`;
+    document.getElementById('ganhou-ok').onclick=()=>{closeModal('modal-ganhou');cadastrarObraDaProposta(id);};
+    document.getElementById('modal-ganhou').classList.add('open');
+  };
+  let _perdaId=null;
+  window.abrirPerdeu=(id)=>{
+    const p=propostas.find(x=>x.id===id);if(!p)return;
+    _perdaId=id;
+    document.getElementById('perdeu-txt').textContent=[p.numero,p.titulo].filter(Boolean).join(' · ');
+    document.getElementById('perdeu-obs').value='';
+    document.getElementById('modal-perdeu').classList.add('open');
+  };
+  window.confirmarPerda=async(motivo)=>{
+    const p=propostas.find(x=>x.id===_perdaId);if(!p)return;
+    const extra={motivoPerda:motivo,motivoPerdaObs:document.getElementById('perdeu-obs').value.trim()};
+    if(Number(p.etapa)===7){
+      try{await updateDoc(doc(db,'propostas',p.id),extra);showToast('Motivo salvo');}catch(e){console.error(e);showToast('Não foi possível salvar. Tente de novo.');return;}
+    } else if(!await moverProposta(p.id,7,extra)) return;
+    closeModal('modal-perdeu');
+  };
+
+  /** Abre o cadastro da obra já preenchido e, ao concluir, liga a obra à proposta. */
+  window.cadastrarObraDaProposta=async(id)=>{
+    const p=propostas.find(x=>x.id===id);if(!p)return;
+    try{
+      const g=await carregarGO();
+      location.hash='#acompanhamento';
+      await g.rotear([]);
+      await window.GO.novaObra({propostaId:id,numero:p.numero||'',nome:p.titulo||'',cliente:p.cliente||'',pacote:p.pacoteObra||null,nomeArquivo:p.pacoteArquivo||'',
+        aoCriar:(obraId,obraNome)=>updateDoc(doc(db,'propostas',id),{obraId,obraNome,pacoteObra:null,hist:[...((propostas.find(x=>x.id===id)||p).hist||[]),{txt:'Obra cadastrada: '+obraNome,ts:nowStr()}]})});
+    }catch(e){console.error(e);showToast('Não foi possível abrir o cadastro da obra.');}
+  };
+
+  // ---- IMPORTAR PROPOSTA (arquivo gerado pelo orçamento) ----
+  let _imp=null;
+  window.abrirImportar=()=>{
+    _imp=null;
+    document.getElementById('imp-arq').value='';
+    document.getElementById('imp-corpo').innerHTML='';
+    document.getElementById('imp-erro').textContent='';
+    document.getElementById('imp-ok').disabled=true;
+    document.getElementById('modal-importar').classList.add('open');
+  };
+  document.addEventListener('change',e=>{if(e.target.id==='imp-arq'&&e.target.files[0])lerImportacao(e.target.files[0]);else if(e.target.closest?.('#imp-corpo'))document.getElementById('imp-erro').textContent='';});
+  function acharCliente(nome){
+    const alvo=semAcento(nome);if(!alvo)return null;
+    const cheio=c=>semAcento([c.nome,c.unidade].filter(Boolean).join(' '));
+    return clientes.find(c=>cheio(c)===alvo||semAcento(c.nome)===alvo)
+      ||clientes.filter(c=>c.unidade&&alvo.startsWith(semAcento(c.nome)+' ')&&alvo.includes(semAcento(c.unidade)))[0]
+      ||(l=>l.length===1?l[0]:null)(clientes.filter(c=>semAcento(c.nome)&&alvo.startsWith(semAcento(c.nome)+' ')))||null;
+  }
+  function acharPropostas(numero){
+    if(!/^\d{3,4}\/\d{2}$/.test(numero))return [];
+    return propostas.filter(p=>!p.arquivada&&(p.numero?normNumero(p.numero)===numero:[...String(p.titulo||'').matchAll(/(?<!\d)(\d{3,4})\s*[\/.-]\s*(\d{2,4})(?!\d)/g)].some(m=>normNumero(m[0])===numero)));
+  }
+  async function lerImportacao(f){
+    const erro=document.getElementById('imp-erro'),corpo=document.getElementById('imp-corpo'),ok=document.getElementById('imp-ok');
+    erro.textContent='';corpo.innerHTML='';ok.disabled=true;_imp=null;
+    try{
+      if(f.size>300*1024) throw new Error('O arquivo é grande demais para ser um pacote de obra.');
+      const texto=await f.text();let pk;
+      try{pk=JSON.parse(texto);}catch(e){throw new Error('Não consegui ler este arquivo. Escolha o que começa com "pacote-obra".');}
+      const {lerPacote}=await import('./obras/gestao-obras.js');
+      const r=lerPacote(pk);if(r.erro)throw new Error(r.erro);
+      const og=pk.origem||{},soma=pk.tarefas.reduce((a,t)=>a+(Number(t.valor)||0),0),valor=Math.round((Number(og.valorGlobal)||soma)*100)/100;
+      const m=String(og.data||'').match(/^(\d{2})\/(\d{2})\/(\d{4})$/),dt=m?`${m[3]}-${m[2]}-${m[1]}`:'';
+      const numero=normNumero(og.proposta),iguais=acharPropostas(numero),cl=acharCliente(og.cliente);
+      _imp={texto:JSON.stringify(pk),arquivo:f.name,numero,titulo:pk.obra.nome.trim(),clienteNome:String(og.cliente||'').trim(),valor};
+      const nTar=pk.tarefas.filter(t=>t.tipo!=='etapa'&&t.tipo!=='subetapa').length;
+      corpo.innerHTML=`<div class="fn-resumo"><b>${escH([numero,_imp.titulo].filter(Boolean).join(' · '))}</b><br>${reais(valor)} · ${nTar} tarefas${pk.cronograma?.semanas?` · ${Number(pk.cronograma.semanas)} semanas`:''}${soma&&Math.abs(soma-valor)>1?`<br><span class="fn-erro">A soma dos itens (${reais(soma)}) é diferente do valor da proposta. Confira o orçamento.</span>`:''}</div>
+        ${iguais.length?`<div><label class="fl" for="imp-destino">Já existe proposta com este número</label><select id="imp-destino">${iguais.map(p=>`<option value="${escH(p.id)}">Atualizar: ${escH(p.titulo)} (${STAGE_SHORT[p.etapa]||''}, ${reais(valorAtual(p))})</option>`).join('')}<option value="">Cadastrar como outra proposta</option></select></div><div class="fn-dica" id="imp-efeito"></div>`:''}
+        <div id="imp-cl-wrap"><label class="fl" for="imp-cliente">Cliente</label><select id="imp-cliente"><option value="">Selecione um cliente...</option>${_imp.clienteNome&&!cl?`<option value="novo">Cadastrar cliente novo: ${escH(_imp.clienteNome)}</option>`:''}${clientes.map(c=>`<option value="${escH(c.id)}" ${cl&&cl.id===c.id?'selected':''}>${escH(c.nome)}${c.unidade?' — '+escH(c.unidade):''}</option>`).join('')}</select>${cl?'':`<div class="fn-dica" style="margin-top:5px">No arquivo: ${escH(_imp.clienteNome||'sem cliente')}. Escolha o cliente certo.</div>`}</div>
+        <div><label class="fl" for="imp-data">Data de envio ao cliente</label><input id="imp-data" type="date" max="${hojeLocal()}" value="${dt&&dt<=hojeLocal()?dt:hojeLocal()}"></div>`;
+      const efeito=()=>{
+        const p=propostas.find(x=>x.id===document.getElementById('imp-destino')?.value);
+        document.getElementById('imp-cl-wrap').style.display=p?'none':'block';
+        const el=document.getElementById('imp-efeito');if(!el)return;
+        const v=p&&valorAtual(p);
+        el.textContent=!p?'':!v?'O valor da proposta será preenchido.':Math.abs(v-valor)<.01?'O valor é o mesmo. Só o arquivo e a data serão atualizados.':`Entra como Rev${String((p.revisoes||[]).length+1).padStart(2,'0')}: de ${reais(v)} para ${reais(valor)}.`;
+        if(p&&Number(p.etapa)>=6) el.textContent+=` A proposta continua em ${STAGE_SHORT[p.etapa]}.`;
+        if(p&&p.obraId) el.textContent+=' A obra já cadastrada não muda sozinha.';
+      };
+      document.getElementById('imp-destino')?.addEventListener('change',efeito);efeito();
+      ok.disabled=false;
+    }catch(e){erro.textContent=e.message||String(e);}
+  }
+  window.confirmarImportar=async()=>{
+    if(!_imp)return;
+    const erro=document.getElementById('imp-erro'),ok=document.getElementById('imp-ok');erro.textContent='';
+    const p=propostas.find(x=>x.id===document.getElementById('imp-destino')?.value),data=document.getElementById('imp-data').value;
+    if(!data||data>hojeLocal()){erro.textContent='Informe a data em que a proposta foi enviada.';return;}
+    const pacote={numero:_imp.numero,pacoteObra:p&&p.obraId?null:_imp.texto,pacoteArquivo:_imp.arquivo,data};
+    ok.disabled=true;
+    try{
+      if(p){
+        const v=valorAtual(p),mudou=Math.abs(v-_imp.valor)>=.01,x={};let txt='Arquivo do orçamento atualizado';
+        if(mudou&&!v){x.valor=_imp.valor;x.revisoes=[];txt='Valor importado do orçamento';}
+        else if(mudou){const rev='Rev'+String((p.revisoes||[]).length+1).padStart(2,'0');x.revisoes=[...(p.revisoes||[]),{rev,valor:_imp.valor,motivo:'Importada do orçamento',data:nowStr()}];txt=`${rev} importada do orçamento`;}
+        const hist=[...(p.hist||[]),{txt,ts:nowStr()}];
+        if(colunaDe(p)===2){x.etapa=4;hist.push({txt:'Movida para Enviados',ts:nowStr()});}
+        await updateDoc(doc(db,'propostas',p.id),{...pacote,...x,hist});
+        showToast('Proposta atualizada!');
+      }else{
+        const sel=document.getElementById('imp-cliente').value;
+        if(!sel){erro.textContent='Selecione o cliente.';ok.disabled=false;return;}
+        let nome=clientes.find(c=>c.id===sel)?.nome;
+        if(sel==='novo'){nome=_imp.clienteNome;if(!clientes.some(c=>c.nome===nome))await addDoc(collection(db,'clientes'),{nome,unidade:'',cnpj:'',telefone:'',email:'',obs:'',contatos:[],criadoEm:serverTimestamp()});}
+        await addDoc(collection(db,'propostas'),{...pacote,titulo:_imp.titulo,cliente:nome,valor:_imp.valor,revisoes:[],etapa:4,produtos:[],contatos:[],compradorId:'',compradorNome:'',obs:'',hist:[{txt:'Proposta importada do orçamento',ts:nowStr()}],followups:[],criadoEm:serverTimestamp()});
+        showToast('Proposta importada para Enviados!');
+      }
+      closeModal('modal-importar');_imp=null;
+    }catch(e){console.error(e);erro.textContent='Não foi possível salvar. Tente de novo.';ok.disabled=false;}
   };
 
   window.startDrag=(e,id)=>{dragId=id;e.dataTransfer.setData('text/plain',id);};
@@ -925,8 +1109,8 @@
     elH('dash-srv-saldo', 'R$ '+(totalSrvValor-totalSrvMedido).toLocaleString('pt-BR'));
 
     // Pipeline por etapa
-    const KANBAN_DASH=[2,4,5,0,6];
-    const CORES_DASH=['#6366F1','#10B981','#D4537E','#e74c3c','#16a34a'];
+    const KANBAN_DASH=[2,4,0,5,6];
+    const CORES_DASH=KANBAN_DASH.map(i=>DOTS[i]);
     const porEtapa=KANBAN_DASH.map((i,ci)=>{
       const cards=ativas.filter(p=>Number(p.etapa)===i);
       const valor=cards.reduce((a,p)=>{const revs=p.revisoes||[];return a+(revs.length?Number(revs[revs.length-1].valor):Number(p.valor)||0);},0);
@@ -1374,13 +1558,13 @@
     document.getElementById('panel-'+name)?.classList.add('active');
     if(el)el.classList.add('active');
     const mg=document.getElementById('metrics-global');
-    if(mg)mg.style.display=name==='funil'?'grid':'none';
+    if(mg)mg.style.display='none';
   };
 
   // ---- EXPORT ----
   window.exportCSV=()=>{
-    const header=['Título','Cliente','Valor (R$)','Produtos','Etapa','Data Envio','Observações'];
-    const rows=propostas.map(p=>[p.titulo,p.cliente,p.valor,(Array.isArray(p.produtos)?p.produtos:p.produto?[p.produto]:[]).join('|'),STAGES[p.etapa]||'',p.data,p.obs].map(v=>`"${(v||'').toString().replace(/"/g,'""')}"`).join(','));
+    const header=['Número','Título','Cliente','Valor (R$)','Produtos','Etapa','Data Envio','Observações'];
+    const rows=propostas.map(p=>[p.numero,p.titulo,p.cliente,p.valor,(Array.isArray(p.produtos)?p.produtos:p.produto?[p.produto]:[]).join('|'),STAGES[p.etapa]||'',p.data,p.obs].map(v=>`"${(v||'').toString().replace(/"/g,'""')}"`).join(','));
     const csv=[header.join(','),...rows].join('\n');
     const a=document.createElement('a');a.href='data:text/csv;charset=utf-8,\uFEFF'+encodeURIComponent(csv);a.download='propostas_vieira_silva.csv';a.click();showToast('CSV exportado!');
   };
@@ -1693,9 +1877,55 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 
 /* KANBAN */
 .kanban-wrap{overflow-x:auto;padding-bottom:8px}
-.kanban{display:grid;grid-template-columns:repeat(6,minmax(180px,1fr));gap:10px;min-width:800px}
+.kanban{display:grid;grid-template-columns:repeat(6,minmax(180px,1fr));gap:10px;min-width:1130px}
 .stage{background:#E8EEF8;border-radius:10px;padding:10px;min-height:100px}
 .stage.drag-over{background:#d0e4f7;outline:2px dashed var(--vs-blue)}
+.fn-top{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.fn-titulo{font-size:18px;font-weight:700;color:#1a1a1a}
+.fn-seg{display:flex;background:#dfe7f3;border-radius:9px;padding:3px}
+.fn-seg button{font-family:inherit;font-size:13px;font-weight:600;padding:7px 16px;border:none;border-radius:7px;background:transparent;color:#51617a;cursor:pointer}
+.fn-seg button.on{background:#fff;color:var(--vs-blue-dark);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.fn-top input{flex:0 1 230px;min-width:150px;font-family:inherit;font-size:13px;border:1px solid #d5deea;border-radius:9px;padding:8px 12px;background:#fff;color:#1a1a1a}
+.fn-acoes{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}
+.fn-soma{font-size:12px;color:#5b6b82;margin:-2px 2px 9px;min-height:15px}
+.stage .card{padding:12px;cursor:pointer}
+.stage .card .card-title{font-size:14px;margin:2px 0}
+.stage .card .card-client{font-size:12px}
+.stage .card .card-value{font-size:14px;margin-top:4px}
+.fn-no{font-size:11px;color:#66758c;font-weight:600}
+.fn-envio{font-size:12px;color:#51617a;margin-top:8px}
+.fn-envio b{display:block;color:var(--vs-blue-dark);font-size:13px}
+.fn-envio.atraso{color:#A32D2D;font-weight:600}
+.fn-resp{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:9px}
+.fn-resp button{font-family:inherit;font-size:12px;font-weight:700;padding:7px 4px;border:none;border-radius:7px;cursor:pointer}
+.fn-g{background:#EAF3DE;color:#3B6D11}.fn-g:hover{background:#d9ebc4}
+.fn-p{background:#FCEBEB;color:#A32D2D}.fn-p:hover{background:#f8d6d6}
+.fn-link{display:inline-block;background:none;border:none;padding:0;font-family:inherit;font-size:12px;font-weight:700;color:var(--vs-blue-light);cursor:pointer;text-align:left}
+.card .fn-link,.card .fn-motivo{margin-top:8px}
+.fn-link:hover{text-decoration:underline}
+.fn-motivo{font-size:12px;color:#A32D2D}
+.fn-cl{background:#fff;border-radius:12px;margin-bottom:12px;box-shadow:0 1px 4px rgba(0,0,0,.07);overflow:hidden}
+.fn-cl-h{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px 18px;font-size:13px;color:#51617a;border-bottom:1px solid #e6ecf5}
+.fn-cl-h span{white-space:nowrap}.fn-cl-h b{font-size:16px;color:var(--vs-blue-dark)}
+.fn-li{display:grid;grid-template-columns:70px minmax(0,1.4fr) 160px minmax(0,1.3fr) 130px;gap:14px;align-items:center;padding:11px 18px;font-size:13px;color:#41526b;border-bottom:1px solid #f0f4f9;cursor:pointer}
+.fn-li:last-child{border-bottom:none}.fn-li:hover{background:#f7faff}
+.fn-li .ti{font-weight:700;color:#1a1a1a}.fn-li .va{text-align:right;font-weight:700;color:var(--vs-blue-dark)}
+.fn-li .fn-envio{margin:0;font-size:13px}.fn-li .fn-envio b{display:inline}
+.fn-li .et i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}
+.fn-mais{display:flex;gap:4px;margin-right:auto}
+.fn-mais button{font-family:inherit;font-size:12px;background:none;border:none;color:var(--vs-blue-light);cursor:pointer;padding:8px 6px}
+.fn-mais button.del{color:#A32D2D}
+.fn-dica{font-size:13px;color:#51617a;line-height:1.5}
+.fn-erro{font-size:13px;color:#A32D2D}
+.fn-arq{align-self:flex-start;cursor:pointer}.fn-arq input{display:none!important}
+#imp-corpo{display:flex;flex-direction:column;gap:12px}
+.fn-resumo{background:#f3f7fd;border-radius:9px;padding:12px 14px;font-size:13px;color:#41526b;line-height:1.6}
+.fn-resumo b{color:#1a1a1a}
+.fn-motivos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.fn-motivos button{font-family:inherit;font-size:14px;font-weight:600;padding:13px 6px;border:1px solid #d5deea;border-radius:9px;background:#fff;color:#1a1a1a;cursor:pointer}
+.fn-motivos button:hover{border-color:var(--vs-blue);background:#f3f7fd}
+.fn-seg button:focus-visible,.fn-resp button:focus-visible,.fn-link:focus-visible,.fn-motivos button:focus-visible,.stage .card:focus-visible,.fn-li:focus-visible{outline:2px solid var(--vs-blue-light);outline-offset:2px}
+@media(max-width:760px){.fn-acoes{margin-left:0}.fn-top input{flex:1 1 100%}.fn-li{grid-template-columns:1fr auto;gap:4px 12px}.fn-li .ti{grid-column:1/-1;grid-row:2}.fn-li .va{grid-column:2;grid-row:1}.fn-mais{flex-wrap:wrap}}
 .sth{font-size:10px;font-weight:600;color:#555;text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:4px}
 .stl{display:flex;align-items:center;gap:5px}
 .stn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -2212,20 +2442,21 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   </div>
   <!-- FUNIL / KANBAN -->
   <div id="panel-funil" class="panel">
-    <div class="sec-header">
-      <div class="sec-title">Funil de Propostas</div>
-      <div class="action-group">
-        <button class="btn-export" onclick="exportCSV()">📥 Exportar CSV</button>
-        <button class="btn-new" onclick="openNovaProposta()">+ Nova proposta</button>
+    <div class="fn-top">
+      <div class="fn-titulo">Propostas</div>
+      <div class="fn-seg" role="group" aria-label="Forma de ver as propostas">
+        <button id="fn-btn-etapa" class="on" aria-pressed="true" onclick="verFunil('etapa')">Por etapa</button>
+        <button id="fn-btn-cliente" aria-pressed="false" onclick="verFunil('cliente')">Por cliente</button>
+      </div>
+      <input id="funil-filtro-nome" type="search" placeholder="Buscar proposta ou cliente" aria-label="Buscar proposta ou cliente" oninput="renderKanban()">
+      <div class="fn-acoes">
+        <button class="btn-export" onclick="exportCSV()">Exportar</button>
+        <button class="btn-export" onclick="openNovaProposta()">+ Digitar</button>
+        <button class="btn-new" onclick="abrirImportar()">Importar proposta</button>
       </div>
     </div>
-    <div class="filter-row">
-      <input id="funil-filtro-nome" type="text" placeholder="🔍 Buscar proposta..." oninput="renderKanban()" style="min-width:180px">
-      <select id="funil-filtro-cliente" onchange="renderKanban()"><option value="">Todos os clientes</option></select>
-    </div>
-    <div class="kanban-wrap">
-      <div class="kanban" id="kanban-board"></div>
-    </div>
+    <div class="kanban-wrap" id="fn-etapa"><div class="kanban" id="kanban-board"></div></div>
+    <div id="fn-cliente" style="display:none"></div>
   </div>
 
   <!-- ALERTAS -->
@@ -2364,6 +2595,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   <div class="modal">
     <div class="mh"><div class="mt" id="modal-prop-title">Nova proposta</div><button class="mc" onclick="closeModal('modal-proposta')">×</button></div>
     <div class="fg">
+      <div><label class="fl">Número do orçamento</label><input id="f-numero" type="text" placeholder="Ex.: 261/27"></div>
       <div><label class="fl">Título *</label><input id="f-titulo" type="text" placeholder="Ex: Construção residencial Rua X"></div>
       <div><label class="fl">Cliente *</label><select id="f-cliente-sel"><option value="">Selecione um cliente...</option></select></div>
       <div>
@@ -2375,10 +2607,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
         <div id="f-revisoes-preview" style="margin-top:6px"></div>
       </div>
       <div><label class="fl">Etapa</label>
-        <select id="f-etapa">
-          <option value="0">🔥 Propostas Quentes</option>
+        <select id="f-etapa" onchange="rotuloData()">
           <option value="2">Elab. Orçamento</option>
           <option value="4">Enviados</option>
+          <option value="0">🔥 Propostas Quentes</option>
           <option value="5">Negociação</option>
           <option value="6">Fechado / Ganho</option>
           <option value="7">Perdido</option>
@@ -2413,10 +2645,51 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
           <button type="button" class="btn-add-comprador" onclick="closeModal('modal-proposta');setTimeout(()=>abrirNovoComprador(),100)">+ Novo</button>
         </div>
       </div>
-      <div><label class="fl">Data de Envio da Proposta</label><input id="f-data" type="date"></div>
+      <div><label class="fl" id="f-data-rotulo">Data de envio da proposta</label><input id="f-data" type="date"></div>
       <div class="fgf"><label class="fl">Observações</label><textarea id="f-obs" placeholder="Detalhes relevantes..."></textarea></div>
     </div>
-    <div class="mf"><button class="btn-cancel" onclick="closeModal('modal-proposta')">Cancelar</button><button class="btn-save" onclick="salvarProposta()">Salvar</button></div>
+    <div class="mf"><div id="f-acoes" class="fn-mais">
+        <button onclick="acaoProposta('hist')">Histórico</button>
+        <button onclick="acaoProposta('contato')">Agendar contato</button>
+        <button class="del" onclick="acaoProposta('excluir')">Excluir</button>
+      </div><button class="btn-cancel" onclick="closeModal('modal-proposta')">Cancelar</button><button class="btn-save" onclick="salvarProposta()">Salvar</button></div>
+  </div>
+</div>
+
+<!-- MODAL IMPORTAR PROPOSTA -->
+<div class="modal-bg" id="modal-importar">
+  <div class="modal">
+    <div class="mh"><div class="mt">Importar proposta</div><button class="mc" onclick="closeModal('modal-importar')">×</button></div>
+    <div class="fg">
+      <div class="fn-dica">Na pasta do orçamento, no OneDrive, escolha o arquivo que começa com <b>pacote-obra</b>.</div>
+      <label class="btn-export fn-arq">Escolher arquivo<input type="file" id="imp-arq" accept=".json,application/json"></label>
+      <div id="imp-corpo"></div>
+      <div class="fn-erro" id="imp-erro" role="alert"></div>
+    </div>
+    <div class="mf"><button class="btn-cancel" onclick="closeModal('modal-importar')">Cancelar</button><button class="btn-save" id="imp-ok" disabled onclick="confirmarImportar()">Importar</button></div>
+  </div>
+</div>
+
+<!-- MODAL GANHOU / PERDEU -->
+<div class="modal-bg" id="modal-ganhou">
+  <div class="modal" style="max-width:420px">
+    <div class="mh"><div class="mt">Proposta ganha</div><button class="mc" onclick="closeModal('modal-ganhou')">×</button></div>
+    <div class="fg"><div class="fn-dica" id="ganhou-txt"></div></div>
+    <div class="mf"><button class="btn-cancel" onclick="closeModal('modal-ganhou')">Depois</button><button class="btn-save" id="ganhou-ok">Cadastrar a obra</button></div>
+  </div>
+</div>
+<div class="modal-bg" id="modal-perdeu">
+  <div class="modal" style="max-width:420px">
+    <div class="mh"><div class="mt">Por que perdeu?</div><button class="mc" onclick="closeModal('modal-perdeu')">×</button></div>
+    <div class="fg">
+      <div class="fn-dica" id="perdeu-txt"></div>
+      <div class="fn-motivos">
+        <button onclick="confirmarPerda('Preço')">Preço</button>
+        <button onclick="confirmarPerda('Prazo')">Prazo</button>
+        <button onclick="confirmarPerda('Outro')">Outro</button>
+      </div>
+      <div><label class="fl" for="perdeu-obs">Detalhe (opcional)</label><input id="perdeu-obs" type="text" maxlength="200" placeholder="Ex.: concorrente 10% mais barato"></div>
+    </div>
   </div>
 </div>
 
