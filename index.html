@@ -58,7 +58,8 @@
   let editIdx=null, delId=null, dragId=null, editClienteId=null;
   let unsubPropostas, unsubAlertas, unsubClientes, unsubUsuarios, unsubCompradores;
   let currentUserRole = 'operador';
-  const ROLE_LABEL = { admin:'ADM', operador:'OPERADOR', visualizador:'VISUALIZAÇÃO' };
+  const ROLE_LABEL = { admin:'ADM', operador:'OPERADOR', visualizador:'VISUALIZAÇÃO', bloqueado:'SEM ACESSO' };
+  const AVISO_SEM_ACESSO='Seu acesso foi retirado. Fale com o administrador.';
   let followupPropostaId=null;
 
   // ---- AUTH ----
@@ -68,6 +69,7 @@
         const userDoc = await getDoc(doc(db, 'usuarios', user.uid));
         currentUserRole = userDoc.exists() ? (userDoc.data().role || 'operador') : 'operador';
       } catch(e) { currentUserRole = 'operador'; }
+      if (currentUserRole === 'bloqueado') { await signOut(auth); document.getElementById('login-err').textContent=AVISO_SEM_ACESSO; return; }
       document.getElementById('login-screen').style.display='none';
       const uName=user.email.split('@')[0];
       document.getElementById('user-label').textContent=uName;
@@ -230,6 +232,7 @@
     });
     unsubUsuarios = onSnapshot(query(collection(db,'usuarios'),orderBy('nome','asc')), snap=>{
       usuarios = snap.docs.map(d=>({id:d.id,...d.data()}));
+      if (usuarios.some(u=>u.id===auth.currentUser?.uid&&u.role==='bloqueado')) { window.doLogout().then(()=>{document.getElementById('login-err').textContent=AVISO_SEM_ACESSO;}); return; }
       renderUsuarios(); renderAlertas();
     });
   }
@@ -658,12 +661,47 @@
   window.renderUsuarios=()=>{
     const list=document.getElementById('usuarios-list');
     if(!list)return;
-    list.innerHTML=usuarios.map(u=>`<div class="usuario-card">
-      <div class="usuario-avatar">${(u.nome||'?').substring(0,2).toUpperCase()}</div>
-      <div class="usuario-body"><div class="usuario-nome">${u.nome||u.email}</div><div class="usuario-email">${u.email||''}</div></div>
+    const eu=auth.currentUser?.uid, fora=usuarios.filter(u=>u.role==='bloqueado');
+    const cartao=u=>{const sem=u.role==='bloqueado';return `<div class="usuario-card${sem?' usuario-fora':''}">
+      <div class="usuario-avatar">${escH((u.nome||'?').substring(0,2).toUpperCase())}</div>
+      <div class="usuario-body"><div class="usuario-nome">${escH(u.nome||u.email)}</div><div class="usuario-email">${escH(u.email||'')}</div></div>
       <span class="usuario-role-badge" style="background:${u.role==='admin'?'var(--vs-blue)':'#EDF2FA'};color:${u.role==='admin'?'#fff':'#535A77'}">${ROLE_LABEL[u.role]||'OPERADOR'}</span>
-      <button class="card-btn" onclick="abrirEditarUsuario('${u.id}')">✎</button>
-    </div>`).join('') || '<div class="empty">Nenhum usuário cadastrado.</div>';
+      ${sem?`<button class="btn-sm" onclick="mudarAcesso('${u.id}')">Devolver acesso</button>`
+        :`<button class="card-btn" onclick="abrirEditarUsuario('${u.id}')" aria-label="Editar">✎</button>${u.id===eu?'':`<button class="btn-sm usuario-tirar" onclick="mudarAcesso('${u.id}')">Tirar acesso</button>`}`}
+    </div>`;};
+    list.innerHTML=(usuarios.filter(u=>u.role!=='bloqueado').map(cartao).join('') || '<div class="empty">Nenhum usuário cadastrado.</div>')
+      +(fora.length?`<div class="usuario-fora-t">Sem acesso</div>${fora.map(cartao).join('')}`:'');
+  };
+
+  /** Tira ou devolve o acesso. O cadastro fica, para o nome continuar nos registros antigos; quem barra é a regra do banco (perfil "bloqueado"). */
+  window.mudarAcesso=(id)=>{
+    const u=usuarios.find(x=>x.id===id);
+    if(!u||id===auth.currentUser?.uid)return;
+    const g=x=>document.getElementById(x), volta=u.role==='bloqueado', nome=`<b>${escH(u.nome||u.email)}</b>`, bt=g('acesso-ok');
+    g('acesso-t').textContent=volta?'Devolver acesso':'Tirar acesso';
+    g('acesso-txt').innerHTML=volta
+      ?`Devolver o acesso de ${nome} como ${u.roleAntes==='admin'?'administrador':u.roleAntes==='visualizador'?'visualizador':'operador'}? A senha continua a mesma.${u.roleAntes==='admin'?'':'<br><br>Depois, marque de novo as obras dele em Quem acessa a obra.'}`
+      :`${nome} deixa de entrar no site e sai da equipe das obras. O que já registrou continua guardado, com o nome.<br><br>Se também recebe mensagens do robô, exclua o contato em Robô do WhatsApp.`;
+    g('acesso-err').textContent=''; bt.disabled=false;
+    bt.textContent=volta?'Devolver':'Tirar acesso'; bt.classList.toggle('usuario-perigo',!volta);
+    bt.onclick=async()=>{
+      bt.disabled=true;
+      try {
+        const b=writeBatch(db);
+        if(volta) b.update(doc(db,'usuarios',id),{role:u.roleAntes||'operador',roleAntes:null,acessoTiradoEm:null});
+        else {
+          b.update(doc(db,'usuarios',id),{role:'bloqueado',roleAntes:u.role||'operador',acessoTiradoEm:serverTimestamp()});
+          (await getDocs(collection(db,'obras'))).docs.forEach(d=>{
+            const o=d.data(); if(!(o.membros&&id in o.membros)&&!(o.membrosUids||[]).includes(id))return;
+            const membros={...(o.membros||{})}; delete membros[id];
+            b.update(d.ref,{membros,membrosUids:(o.membrosUids||[]).filter(x=>x!==id)});
+          });
+        }
+        await b.commit();
+        closeModal('modal-acesso'); showToast(volta?'Acesso devolvido.':'Acesso retirado.');
+      } catch(e) { g('acesso-err').textContent='Não consegui gravar: '+e.message; bt.disabled=false; }
+    };
+    g('modal-acesso').classList.add('open');
   };
 
   window.abrirNovoUsuario=()=>{ document.getElementById('modal-usuario').classList.add('open'); document.getElementById('u-nome').value=''; document.getElementById('u-email').value=''; document.getElementById('u-senha').value=''; document.getElementById('u-role').value='operador'; document.getElementById('u-err').textContent=''; };
@@ -748,7 +786,7 @@
   function renderAlertas(){
     const board=document.getElementById('al-board');if(!board)return;
     const sel=document.getElementById('alerta-filtro-usuario'),resp=sel.value,busca=semAcento(document.getElementById('al-busca').value);
-    sel.innerHTML='<option value="">Todos os responsáveis</option>'+usuarios.map(u=>`<option value="${escH(u.id)}">${escH(u.nome)}</option>`).join('');
+    sel.innerHTML='<option value="">Todos os responsáveis</option>'+usuarios.filter(u=>u.role!=='bloqueado'||u.id===resp).map(u=>`<option value="${escH(u.id)}">${escH(u.nome)}</option>`).join('');
     sel.value=resp;
     ['prazo','feitos'].forEach(v=>{const on=v===_alVer,b=document.getElementById('al-btn-'+v);b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);});
     board.style.display=_alVer==='prazo'?'':'none';
@@ -783,7 +821,7 @@
   let _alertaId=null;
   window.abrirModalAlerta=(id)=>{
     const a=alertas.find(x=>x.id===id),g=x=>document.getElementById(x);_alertaId=a?a.id:null;
-    g('a-responsavel').innerHTML='<option value="">Sem responsável</option>'+usuarios.map(u=>`<option value="${escH(u.id)}">${escH(u.nome)}</option>`).join('');
+    g('a-responsavel').innerHTML='<option value="">Sem responsável</option>'+usuarios.filter(u=>u.role!=='bloqueado'||u.id===a?.responsavelId).map(u=>`<option value="${escH(u.id)}">${escH(u.nome)}</option>`).join('');
     g('a-modal-titulo').textContent=a?'Alerta':'Novo alerta';g('a-salvar').textContent=a?'Salvar':'Criar';g('a-excluir').style.display=a?'':'none';
     g('a-titulo').value=a?.titulo||'';g('a-desc').value=a?.desc||'';g('a-tipo').value=TIPOS_ALERTA[a?.tipo]?a.tipo:'warn';
     g('a-data').value=a&&diaDoAlerta(a)?(String(a.data).includes('T')?String(a.data).slice(0,16):a.data+'T08:00'):'';
@@ -2295,6 +2333,11 @@ body{font-family:Archivo,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums
 .usuario-nome{font-size:14px;font-weight:600;color:#21214F}
 .usuario-email{font-size:12px;color:#666D88;margin-top:1px}
 .usuario-role-badge{font-size:11px;padding:3px 10px;border-radius:20px;font-weight:700;flex-shrink:0}
+.usuario-tirar{color:#B3261E;border-color:#EBC4C0}
+.btn-save.usuario-perigo{background:#C33434}
+.usuario-fora .usuario-avatar{background:#8C93AB}
+.usuario-fora-t{font-size:12px;font-weight:700;color:#666D88;margin:20px 0 8px}
+@media(max-width:560px){.usuario-card{flex-wrap:wrap}.usuario-body{flex-basis:calc(100% - 60px)}}
 .u-err{font-size:12px;color:#A32D2D;min-height:16px;margin-top:4px;text-align:center}
 
 /* MEDIÇÃO PELO AVANÇO */
@@ -2863,6 +2906,15 @@ body{background:#F6F8FC}
     </div>
     <div class="u-err" id="u-err"></div>
     <div class="mf"><button class="btn-cancel" onclick="closeModal('modal-usuario')">Cancelar</button><button class="btn-save" onclick="criarUsuario()">Criar usuário</button></div>
+  </div>
+</div>
+
+<!-- MODAL TIRAR OU DEVOLVER ACESSO -->
+<div class="modal-bg" id="modal-acesso">
+  <div class="modal" style="max-width:420px">
+    <div class="mh"><div class="mt" id="acesso-t"></div><button class="mc" onclick="closeModal('modal-acesso')">×</button></div>
+    <div class="fg"><div id="acesso-txt" style="font-size:14px;line-height:1.5"></div><div class="u-err" id="acesso-err"></div></div>
+    <div class="mf"><button class="btn-cancel" onclick="closeModal('modal-acesso')">Cancelar</button><button class="btn-save" id="acesso-ok"></button></div>
   </div>
 </div>
 

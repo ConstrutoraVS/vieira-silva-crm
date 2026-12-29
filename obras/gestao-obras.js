@@ -603,7 +603,7 @@ async function importarMigracaoMapa(obra) {
 // Cadastro de obras, equipe e acesso (Administrador)
 // ---------------------------------------------------------------------
 function optsUsuarios(sel, { vazio = "— sem responsável —", lista = S.usuarios } = {}) {
-  return `<option value="">${vazio}</option>` + lista.map(u => `<option value="${esc(u.id)}" ${u.id === sel ? "selected" : ""}>${esc(u.nome || u.email)}</option>`).join("");
+  return `<option value="">${vazio}</option>` + lista.filter(u => u.role !== "bloqueado" || u.id === sel).map(u => `<option value="${esc(u.id)}" ${u.id === sel ? "selected" : ""}>${esc(u.nome || u.email)}</option>`).join("");
 }
 // Versão dos mapas: muda a cada publicação de página de mapa → o navegador não usa a antiga do cache.
 const VERSAO_MAPAS = "2026-12-06b";
@@ -671,7 +671,7 @@ function lerFormObra() {
   return { d };
 }
 function membrosHtml(o, padraoLegado = false) {
-  return `<div class="go-membros">${S.usuarios.map(u => {
+  return `<div class="go-membros">${S.usuarios.filter(u => u.role !== "bloqueado").map(u => {
     const role = u.role || "operador";
     let atual = (o.membros || {})[u.id] || "";
     if (padraoLegado && !o.membros) atual = role === "operador" ? "colaborador" : role === "visualizador" ? "consulta" : "";
@@ -721,7 +721,7 @@ async function novaObra(pre) {
   const pkHtml = `<section id="pk-box" class="cad-pk"><div id="pk-escolher" ${doOrcamento ? "hidden" : ""}><h4>Arquivo do orçamento</h4>
     <div class="go-dica">Com ele, a obra já nasce com etapas, tarefas, valores e prazos.</div>
     <label class="btn-export go-upload">Escolher arquivo<input type="file" id="pk-arq" accept=".json,application/json"></label></div><div id="pk-res"></div></section>`;
-  const equipe = S.usuarios.some(u => (u.role || "operador") !== "admin");
+  const equipe = S.usuarios.some(u => !["admin", "bloqueado"].includes(u.role || "operador"));
   abrirModal({ titulo: "Cadastrar obra", largura: "1080px",
     corpo: `<div class="cad-2"><div class="cad-f">${formObraHtml()}${equipe ? `<h4>Quem acessa a obra</h4><div id="ob-membros">${membrosHtml({ membros: {} })}</div>` : ""}</div>${pkHtml}</div><div class="go-erro" id="ob-err"></div>`,
     rodape: `<button class="btn-cancel" onclick="GO.fecharModal()">Cancelar</button><button class="btn-save" id="ob-salvar">Cadastrar obra</button>` });
@@ -3401,7 +3401,7 @@ async function roboWhatsapp() {
       <div class="fgf"><label class="fl">WhatsApp (com DDD)</label><input data-c="telefone" value="${esc(c.id ? telLegivel(c.id) : c.telefone || "")}" placeholder="(81) 99999-9999" inputmode="tel" ${c.id ? "disabled" : ""}></div>
       <div class="fgf"><label class="fl">Papel</label><select data-c="papel">${Object.entries(PAPEIS_ROBO).map(([k, v]) => `<option value="${k}" ${c.papel === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
       <div class="fgf"><label class="fl">Robô fala com ele em</label><select data-c="formato">${Object.entries(FORMATOS_ROBO).map(([k, v]) => `<option value="${k}" ${(c.formato || "audio") === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
-      <div class="fgf"><label class="fl">Usuário no CRM (opcional)</label><select data-c="uid"><option value="">—</option>${S.usuarios.map(u => `<option value="${esc(u.id)}" ${c.uid === u.id ? "selected" : ""}>${esc(u.nome || u.email)}</option>`).join("")}</select></div>
+      <div class="fgf"><label class="fl">Usuário no CRM (opcional)</label><select data-c="uid"><option value="">—</option>${S.usuarios.filter(u => u.role !== "bloqueado" || u.id === c.uid).map(u => `<option value="${esc(u.id)}" ${c.uid === u.id ? "selected" : ""}>${esc(u.nome || u.email)}</option>`).join("")}</select></div>
       <div class="fgf"><label class="fl">Situação</label><select data-c="ativo"><option value="1">Ativo</option><option value="0" ${c.ativo === false ? "selected" : ""}>Desligado</option></select></div>
     </div>
     <div class="fgf"><label class="fl">Obras <span class="go-muted">(encarregado: obras dele · gestor: deixe vazio para receber todas)</span></label>
@@ -3469,10 +3469,10 @@ async function roboWhatsapp() {
     if (!c.id) { tirar(); return; }   // ainda não foi salvo
     const chama = x => x !== c && x.id && x.ativo !== false && x.papel !== "gestor";
     const sem = c.papel === "gestor" || c.ativo === false ? [] : obras.filter(o => (c.obras || []).includes(o.id) && !contatos.some(x => chama(x) && (x.obras || []).includes(o.id)));
-    const usuario = c.uid && S.usuarios.find(u => u.id === c.uid);
+    const usuario = c.uid && S.usuarios.find(u => u.id === c.uid && u.role !== "bloqueado");
     const ok = await perguntar("Excluir contato", `Excluir <b>${esc(c.nome || telLegivel(c.id))}</b> do robô? O robô para de mandar mensagens para esta pessoa. Os RDOs já feitos continuam guardados.${
       sem.length ? `<br><br>▲ ${sem.length === 1 ? "Esta obra fica" : "Estas obras ficam"} sem ninguém para o robô chamar: <b>${esc(sem.map(o => o.nome).join(", "))}</b>.` : ""}${
-      usuario ? `<br><br>▲ O acesso ao site (${esc(usuario.nome || usuario.email)}) continua funcionando: excluir aqui tira só do robô.` : ""}`, { botao: "Excluir", perigo: true });
+      usuario ? `<br><br>▲ O acesso ao site (${esc(usuario.nome || usuario.email)}) continua funcionando. Para tirar também, abra Usuários no Comercial.` : ""}`, { botao: "Excluir", perigo: true });
     if (ok === null) return;
     b.disabled = true;
     try { const l = writeBatch(C.db); l.delete(doc(C.db, "robo_contatos", c.id)); await l.commit(); tirar(); toast("Contato excluído"); }
