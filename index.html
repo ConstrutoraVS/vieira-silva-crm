@@ -1135,6 +1135,55 @@
     }catch(e){console.error(e);showToast('O serviço mudou, mas a obra não. Mude a situação dela em Gestão de Obras.');}
   }
 
+  /** Serviço em andamento sem obra: cria a obra e liga os dois na mesma gravação. Aditivo com o mesmo número e cliente entra na obra que já existe.
+      Com pacote do orçamento, abre o cadastro preenchido: as tarefas precisam da data de início conferida. */
+  const mesmaObra=p=>numeroDe(p)&&propostas.find(x=>x.id!==p.id&&x.obraId&&Number(x.etapa)===6&&numeroDe(x)===numeroDe(p)&&semAcento(x.cliente||'')===semAcento(p.cliente||''));
+  const semObra=()=>propostas.filter(p=>Number(p.etapa)===6&&p.srvStatus==='iniciado'&&!p.obraId);
+  const slugObra=t=>semAcento(t).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40).replace(/-$/,'')||'obra';
+  async function criarObraDoServico(id){
+    const p=propostas.find(x=>x.id===id);
+    if(!p||p.obraId||!podeCadastrarObra()) return null;
+    const irma=mesmaObra(p),refP=doc(db,'propostas',id);
+    return runTransaction(db,async t=>{
+      const atual=await t.get(refP);
+      if(!atual.exists()||atual.data().obraId) return null; // outra aba já criou
+      const v=atual.data(),liga=(obraId,obraNome,txt)=>t.update(refP,{obraId,obraNome,hist:[...(v.hist||[]),{txt:txt+obraNome,ts:nowStr()}]});
+      if(irma){liga(irma.obraId,irma.obraNome||tituloDe(irma),'Ligado à obra: ');return {obraId:irma.obraId,obraNome:irma.obraNome||tituloDe(irma)};}
+      const nome=tituloDe(p),base=slugObra(nome);
+      let obraId=base,n=2;
+      while((await t.get(doc(db,'obras',obraId))).exists()) obraId=`${base}-${n++}`;
+      const ini=v.srvDataInicio||null,dias=Number(v.srvPrazoDias)||0;
+      const fim=ini&&dias?new Date(Date.parse(ini)+(dias-1)*864e5).toISOString().slice(0,10):null;
+      t.set(doc(db,'obras',obraId),{nome,cliente:p.cliente||'',descricao:'',endereco:'',responsavelUid:null,responsavelNome:'',situacao:'em_andamento',inicioPrev:ini,fimPrev:fim,
+        pasta:'CRM PROJETOS/'+nome,projeto:'',revisao:'',escopo:'',foraEscopo:'',obsMapa:'',blocos:[],membros:{},membrosUids:[],propostaId:id,
+        criadoEm:serverTimestamp(),criadoPor:auth.currentUser.uid,atualizadoEm:serverTimestamp()});
+      liga(obraId,nome,'Obra criada pelo serviço: ');
+      return {obraId,obraNome:nome};
+    });
+  }
+  /** Depois que o serviço entra em andamento. */
+  async function obraAoIniciar(id){
+    const p=propostas.find(x=>x.id===id);
+    if(!p||p.obraId||!podeCadastrarObra()) return;
+    if(p.pacoteObra&&!mesmaObra(p)) return cadastrarObraDaProposta(id);
+    try{const o=await criarObraDoServico(id);if(o)showToast('Serviço em andamento e obra na Gestão de Obras!');}
+    catch(e){console.error(e);showToast('O serviço começou, mas a obra não foi criada. Use + Cadastrar obra no cartão.');}
+  }
+  /** Botão do aviso em Aprovados: cria de uma vez as obras dos serviços que já estavam em andamento. */
+  window.criarObrasPendentes=async b=>{
+    b.disabled=true;let ok=0,falha=0;
+    // uma por vez, esperando a tela receber a anterior: o aditivo precisa achar a obra do serviço principal
+    const lista=semObra().filter(p=>!p.pacoteObra).sort((x,y)=>tituloDe(x).length-tituloDe(y).length);
+    for(const {id} of lista){
+      try{
+        const o=await criarObraDoServico(id);if(o)ok++;
+        const p=propostas.find(x=>x.id===id);if(o&&p)Object.assign(p,o);
+      }catch(e){console.error(e);falha++;}
+    }
+    showToast(falha?`${ok} na Gestão de Obras, ${falha} com falha. Tente de novo.`:`${ok} serviço${ok===1?'':'s'} na Gestão de Obras!`);
+    b.disabled=false;renderServicos();
+  };
+
   /** Abre o cadastro da obra já preenchido e, ao concluir, liga a obra à proposta. */
   window.cadastrarObraDaProposta=async(id)=>{
     const p=propostas.find(x=>x.id===id);if(!p)return;
@@ -1370,6 +1419,8 @@
   let _confAberta=false;
   window.alternarConferencia=()=>{_confAberta=!_confAberta;renderServicos();};
   function renderConferencia(lista){
+    const sem=podeCadastrarObra()?semObra().filter(p=>!p.pacoteObra).length:0;
+    document.getElementById('srv-sem-obra').innerHTML=!sem?'':`<div class="cf"><button class="cf-h" onclick="criarObrasPendentes(this)"><b>${plural(sem,'serviço','serviços')} em andamento fora da Gestão de Obras</b><span>${sem===1?'Criar obra':'Criar obras'}</span></button></div>`;
     const xs=lista.map(x=>[x,valoresAConferir(x)]).filter(([,r])=>r.length),el=document.getElementById('srv-conferir');
     el.innerHTML=!xs.length?'':`<div class="cf"><button class="cf-h" aria-expanded="${_confAberta}" onclick="alternarConferencia()"><b>${plural(xs.length,'serviço','serviços')} com valor para conferir</b><span>${_confAberta?'Esconder':'Ver'}</span></button>${_confAberta?xs.map(([x,r])=>`<div class="cf-i" ${abreServico(escH(x.p.id))}><span class="fn-no">${escH(numeroDe(x.p))}</span><span><b>${escH(tituloDe(x.p))}</b> · ${escH(x.p.cliente)}</span><span>${r.join('; ')}</span></div>`).join(''):''}</div>`;
   }
@@ -1454,7 +1505,7 @@
     abrirAcaoServico(p,'Iniciar serviço',`<div class="fn-par"><div><label class="fl" for="sa-data">Data de início</label><input id="sa-data" type="date" value="${escH(p.srvDataInicio||hojeLocal())}"></div><div><label class="fl" for="sa-prazo">Prazo (dias corridos)</label><input id="sa-prazo" type="number" min="1" placeholder="Ex.: 60" value="${Number(p.srvPrazoDias)||''}"></div></div>`,'Iniciar',b=>{
       const ini=document.getElementById('sa-data').value;
       if(!ini){showToast('Informe a data de início.');return false;}
-      return gravarServico(id,{srvStatus:'iniciado',srvDataInicio:ini,srvPrazoDias:parseInt(document.getElementById('sa-prazo').value)||0,srvDataFim:''},p.obraId?'Serviço e obra em andamento!':'Serviço iniciado!',b).then(async ok=>{if(ok)await obraPeloServico(p,'em_andamento');return ok;});
+      return gravarServico(id,{srvStatus:'iniciado',srvDataInicio:ini,srvPrazoDias:parseInt(document.getElementById('sa-prazo').value)||0,srvDataFim:''},p.obraId?'Serviço e obra em andamento!':'Serviço iniciado!',b).then(async ok=>{if(ok){await obraPeloServico(p,'em_andamento');setTimeout(()=>obraAoIniciar(id),0);}return ok;});
     });
   };
   window.concluirServico=id=>{
@@ -1703,6 +1754,7 @@
     closeModal('modal-servico');
     showToast('Serviço atualizado!');
     renderServicos();
+    if (situacao === 'iniciado' && antes?.srvStatus !== 'iniciado') await obraAoIniciar(id);
   };
 
   // ---- REVISÕES ----
@@ -2701,6 +2753,7 @@ body{background:#F6F8FC}
       <input id="srv-busca" type="search" placeholder="Buscar serviço ou cliente" aria-label="Buscar serviço ou cliente" oninput="renderServicos()">
     </div>
     <div id="srv-resumo" class="sv-r"></div>
+    <div id="srv-sem-obra"></div>
     <div id="srv-conferir"></div>
     <div id="srv-situacao"><div id="servicos-board" class="sv-b"></div></div>
     <div id="srv-cliente" style="display:none"></div>
