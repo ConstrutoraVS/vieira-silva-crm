@@ -1406,8 +1406,8 @@
     const board=document.getElementById('servicos-board');if(!board)return;
     const ano=anoEscolhido(),busca=semAcento(document.getElementById('srv-busca').value);
     document.getElementById('srv-ano').innerHTML=opcoesAno(ano)+`<option value="todos" ${ano==='todos'?'selected':''}>Todos os anos</option>`;
-    // Serviço em andamento atravessa a virada do ano: continua aparecendo no ano seguinte até ser concluído.
-    const lista=propostas.filter(p=>Number(p.etapa)===6&&(ano==='todos'||String(anoDe(p))===ano||(p.srvStatus==='iniciado'&&anoDe(p)<Number(ano)))
+    // Serviço aprovado e ainda não concluído atravessa a virada do ano: aparece no ano seguinte até ser concluído.
+    const lista=propostas.filter(p=>Number(p.etapa)===6&&(ano==='todos'||String(anoDe(p))===ano||(p.srvStatus!=='concluido'&&anoDe(p)<Number(ano)))
       &&(!busca||semAcento([numeroDe(p),tituloDe(p),p.cliente].join(' ')).includes(busca))).map(dadosServico);
     const ordemPrazo=x=>x.faltam===null?1e9:x.faltam;
     lista.sort((a,b)=>a.sit!==b.sit?a.sit.localeCompare(b.sit):a.sit==='iniciado'?ordemPrazo(a)-ordemPrazo(b):a.sit==='concluido'?b.fim.localeCompare(a.fim):0);
