@@ -322,7 +322,7 @@
       // A data digitada no formulário vale mais que a automática
       if('data' in extraEdit&&dados.data&&dados.data!==(old.data||'')) delete extraEdit.data;
       await updateDoc(doc(db,'propostas',editIdx),{...dados,hist,...extraEdit});
-      showToast('Proposta atualizada!');
+      if(!(etapa===6&&old&&Number(old.etapa)!==6&&obraDoPacote(old))) showToast('Proposta atualizada!');
     } else {
       if(etapa===4&&!dados.data) dados.data=hojeLocal();
       await addDoc(collection(db,'propostas'),{...dados,...datasDaEtapa({etapa},etapa),hist:[{txt:'Proposta criada',ts:nowStr()}],followups:[],criadoEm:serverTimestamp()});
@@ -1084,8 +1084,15 @@
   }
   window.marcarGanhou=async(id)=>{
     const p=propostas.find(x=>x.id===id);
-    if(p&&await moverProposta(id,6)) showToast('Proposta ganha! Ela está em Aprovados.');
+    if(p&&await moverProposta(id,6)&&!obraDoPacote(p)) showToast('Proposta ganha! Ela está em Aprovados.');
   };
+  /** Proposta ganha que veio do orçamento: abre o cadastro da obra preenchido, para conferir o início e salvar. Cancelar não desfaz o ganho. */
+  function obraDoPacote(p){
+    if(!p.pacoteObra||p.obraId||!podeCadastrarObra()) return false;
+    showToast('Proposta ganha! Confira os dados e cadastre a obra.');
+    cadastrarObraDaProposta(p.id);
+    return true;
+  }
   let _perdaId=null;
   window.abrirPerdeu=(id)=>{
     const p=propostas.find(x=>x.id===id);if(!p)return;
@@ -1207,62 +1214,82 @@
     document.getElementById('modal-importar').classList.add('open');
   };
   document.addEventListener('change',e=>{if(e.target.id==='imp-arq'&&e.target.files[0])lerImportacao(e.target.files[0]);else if(e.target.closest?.('#imp-corpo'))document.getElementById('imp-erro').textContent='';});
+  /** Cliente do arquivo no cadastro. Só devolve quando não há dúvida: outra unidade ou mais de um possível fica para a pessoa escolher. */
   function acharCliente(nome){
     const alvo=semAcento(nome);if(!alvo)return null;
+    const unico=l=>l.length===1?l[0]:null,tem=v=>` ${alvo} `.includes(` ${v} `);
     const cheio=c=>semAcento([c.nome,c.unidade].filter(Boolean).join(' '));
-    return clientes.find(c=>cheio(c)===alvo||semAcento(c.nome)===alvo)
-      ||clientes.filter(c=>c.unidade&&alvo.startsWith(semAcento(c.nome)+' ')&&alvo.includes(semAcento(c.unidade)))[0]
-      ||(l=>l.length===1?l[0]:null)(clientes.filter(c=>semAcento(c.nome)&&alvo.startsWith(semAcento(c.nome)+' ')))||null;
+    const mesmoNome=clientes.filter(c=>{const n=semAcento(c.nome);return n&&(alvo===n||alvo.startsWith(n+' '));});
+    return unico(clientes.filter(c=>cheio(c)===alvo))||unico(clientes.filter(c=>semAcento(c.nome)===alvo))
+      ||unico(mesmoNome.filter(c=>semAcento(c.unidade)&&tem(semAcento(c.unidade))))
+      ||(mesmoNome.length===1&&!semAcento(mesmoNome[0].unidade)?mesmoNome[0]:null);
   }
   function acharPropostas(numero){
     if(!/^\d{3,4}\/\d{2}$/.test(numero))return [];
-    return propostas.filter(p=>!p.arquivada&&(numeroDe(p)?normNumero(numeroDe(p))===numero:[...String(p.titulo||'').matchAll(/(?<!\d)(\d{3,4})\s*[\/._-]\s*(\d{2,4})(?!\d)/g)].some(m=>normNumero(m[0])===numero)));
+    return propostas.filter(p=>visivel(p)&&(numeroDe(p)?normNumero(numeroDe(p))===numero:[...String(p.titulo||'').matchAll(/(?<!\d)(\d{3,4})\s*[\/._-]\s*(\d{2,4})(?!\d)/g)].some(m=>normNumero(m[0])===numero)));
   }
+  /** O que importa no pacote para saber se o orçamento mudou (nome do arquivo e data ficam de fora). */
+  function conteudoPacote(txt){try{const k=typeof txt==='string'?JSON.parse(txt):txt;return JSON.stringify([k.obra,k.cronograma||null,k.tarefas]);}catch(e){return '';}}
+  /** O que o arquivo faz numa proposta que já existe: 'valor' (estava sem valor), 'revisao' ou 'igual'. */
+  function efeitoImportacao(p){
+    const v=valorAtual(p);
+    if(!v) return 'valor';
+    return Math.abs(v-_imp.valor)>=.01||(p.pacoteObra&&conteudoPacote(p.pacoteObra)!==conteudoPacote(_imp.texto))?'revisao':'igual';
+  }
+  const proximaRev=p=>'Rev'+String((p.revisoes||[]).length+1).padStart(2,'0');
   async function lerImportacao(f){
     const erro=document.getElementById('imp-erro'),corpo=document.getElementById('imp-corpo'),ok=document.getElementById('imp-ok');
     erro.textContent='';corpo.innerHTML='';ok.disabled=true;_imp=null;
     try{
       if(f.size>300*1024) throw new Error('O arquivo é grande demais para ser um pacote de obra.');
       const texto=await f.text();let pk;
-      try{pk=JSON.parse(texto);}catch(e){throw new Error('Não consegui ler este arquivo. Escolha o que começa com "pacote-obra".');}
+      try{pk=JSON.parse(texto);}catch(e){throw new Error('Não consegui ler este arquivo. Escolha o "Pacote da obra".');}
       const {lerPacote}=await import('./obras/gestao-obras.js');
       const r=lerPacote(pk);if(r.erro)throw new Error(r.erro);
       const og=pk.origem||{},soma=pk.tarefas.reduce((a,t)=>a+(Number(t.valor)||0),0),valor=Math.round((Number(og.valorGlobal)||soma)*100)/100;
       const m=String(og.data||'').match(/^(\d{2})\/(\d{2})\/(\d{4})$/),dt=m?`${m[3]}-${m[2]}-${m[1]}`:'';
       const numero=normNumero(og.proposta),iguais=acharPropostas(numero),cl=acharCliente(og.cliente);
-      _imp={texto:JSON.stringify(pk),arquivo:f.name,numero,titulo:pk.obra.nome.trim(),clienteNome:String(og.cliente||'').trim(),valor};
+      if(!/^\d{3,4}\/\d{2}$/.test(numero)) throw new Error('O arquivo não traz o número do orçamento. Gere o pacote de novo com o número (ex.: 123/27).');
+      if(!(valor>0)) throw new Error('O arquivo não traz o valor da proposta. Gere o pacote de novo.');
+      _imp={texto:JSON.stringify(pk),arquivo:f.name,numero,titulo:pk.obra.nome.trim(),clienteNome:String(og.cliente||'').trim(),valor,dataOrc:dt};
       const nTar=pk.tarefas.filter(t=>t.tipo!=='etapa'&&t.tipo!=='subetapa').length;
-      corpo.innerHTML=`<div class="fn-resumo"><b>${escH([numero,_imp.titulo].filter(Boolean).join(' · '))}</b><br>${reais(valor)} · ${nTar} tarefas${pk.cronograma?.semanas?` · ${Number(pk.cronograma.semanas)} semanas`:''}${soma&&Math.abs(soma-valor)>1?`<br><span class="fn-erro">A soma dos itens (${reais(soma)}) é diferente do valor da proposta. Confira o orçamento.</span>`:''}</div>
-        ${iguais.length?`<div><label class="fl" for="imp-destino">Já existe proposta com este número</label><select id="imp-destino">${iguais.map(p=>`<option value="${escH(p.id)}">Atualizar: ${escH(tituloDe(p))} (${STAGE_SHORT[p.etapa]||''}, ${reais(valorAtual(p))})</option>`).join('')}<option value="">Cadastrar como outra proposta</option></select></div><div class="fn-dica" id="imp-efeito"></div>`:''}
-        <div id="imp-cl-wrap"><label class="fl" for="imp-cliente">Cliente</label><select id="imp-cliente"><option value="">Selecione um cliente...</option>${_imp.clienteNome&&!cl?`<option value="novo">Cadastrar cliente novo: ${escH(_imp.clienteNome)}</option>`:''}${clientes.map(c=>`<option value="${escH(c.id)}" ${cl&&cl.id===c.id?'selected':''}>${escH(c.nome)}${c.unidade?' — '+escH(c.unidade):''}</option>`).join('')}</select>${cl?'':`<div class="fn-dica" style="margin-top:5px">No arquivo: ${escH(_imp.clienteNome||'sem cliente')}. Escolha o cliente certo.</div>`}</div>
-        <div class="fn-par"><div id="imp-ano-wrap"><label class="fl" for="imp-ano">Ano no funil</label><select id="imp-ano">${opcoesAno(anoNovo())}</select></div><div><label class="fl" for="imp-data">Data de envio ao cliente</label><input id="imp-data" type="date" max="${hojeLocal()}" value="${dt&&dt<=hojeLocal()?dt:hojeLocal()}"></div></div>`;
+      const semanas=Number(pk.cronograma?.semanas)||0,noArquivo=escH(_imp.clienteNome||'sem cliente');
+      corpo.innerHTML=`<div class="fn-resumo"><b>${escH([numero,_imp.titulo].join(' · '))}</b><br>${reais(valor)} · ${nTar} tarefas${semanas?` · ${semanas} semanas`:''}<br>Cliente no arquivo: ${noArquivo}${dt?`<br>Data do orçamento: ${dt.split('-').reverse().join('/')}`:''}${soma&&Math.abs(soma-valor)>1?`<br><span class="fn-erro">A soma dos itens (${reais(soma)}) é diferente do valor da proposta. Confira o orçamento.</span>`:''}</div>
+        ${iguais.length?`<div><label class="fl" for="imp-destino">Este número já existe: o arquivo entra na proposta</label><select id="imp-destino">${iguais.map(p=>`<option value="${escH(p.id)}">${escH([tituloDe(p),p.cliente].filter(Boolean).join(' · '))} (${STAGE_SHORT[p.etapa]||''}, ${reais(valorAtual(p))})</option>`).join('')}</select></div><div class="fn-dica" id="imp-efeito"></div>`
+        :`<div><label class="fl" for="imp-cliente">Cliente</label><select id="imp-cliente"><option value="">Selecione um cliente...</option>${clientes.map(c=>`<option value="${escH(c.id)}" ${cl&&cl.id===c.id?'selected':''}>${escH(c.nome)}${c.unidade?' — '+escH(c.unidade):''}</option>`).join('')}</select>${cl?'':`<div class="fn-dica" style="margin-top:5px">Não achei “${noArquivo}” no cadastro. Escolha o cliente certo ou cadastre em Clientes e importe de novo.</div>`}</div>`}
+        <div id="imp-sit-wrap"><label class="fl" for="imp-sit">Situação</label><select id="imp-sit"><option value="4">Já enviada ao cliente (Enviados)</option><option value="2">Ainda não enviada (${STAGE_SHORT[2]})</option></select></div>
+        <div class="fn-par">${iguais.length?'':`<div><label class="fl" for="imp-ano">Ano no funil</label><select id="imp-ano">${opcoesAno(anoNovo())}</select></div>`}<div id="imp-data-wrap"><label class="fl" for="imp-data">Data de envio ao cliente</label><input id="imp-data" type="date" max="${hojeLocal()}" value="${dt&&dt<=hojeLocal()?dt:hojeLocal()}"></div></div>`;
       const efeito=()=>{
         const p=propostas.find(x=>x.id===document.getElementById('imp-destino')?.value);
-        document.getElementById('imp-cl-wrap').style.display=document.getElementById('imp-ano-wrap').style.display=p?'none':'block';
-        const el=document.getElementById('imp-efeito');if(!el)return;
-        const v=p&&valorAtual(p);
-        el.textContent=!p?'':!v?'O valor da proposta será preenchido.':Math.abs(v-valor)<.01?'O valor é o mesmo. Só o arquivo e a data serão atualizados.':`Entra como Rev${String((p.revisoes||[]).length+1).padStart(2,'0')}: de ${reais(v)} para ${reais(valor)}.`;
-        if(p&&Number(p.etapa)>=6) el.textContent+=` A proposta continua em ${STAGE_SHORT[p.etapa]}.`;
-        if(p&&p.obraId) el.textContent+=' Depois de salvar, você vê o que muda na obra e confirma.';
+        document.getElementById('imp-sit-wrap').style.display=!p||colunaDe(p)===2?'block':'none';
+        document.getElementById('imp-data-wrap').style.display=situacaoImportacao(p)===2?'none':'block';
+        const el=document.getElementById('imp-efeito');if(!el||!p)return;
+        const v=valorAtual(p),e=efeitoImportacao(p);
+        el.textContent=e==='valor'?'O valor da proposta será preenchido.':e==='igual'?'O valor é o mesmo. Só o arquivo e a data serão atualizados, sem criar revisão.'
+          :`Entra como ${proximaRev(p)}: ${Math.abs(v-valor)<.01?`mesmo valor (${reais(valor)}), com itens ou prazos diferentes`:`de ${reais(v)} para ${reais(valor)}`}.`;
+        if(Number(p.etapa)>=6) el.textContent+=` A proposta continua em ${STAGE_SHORT[p.etapa]}.`;
+        if(p.obraId) el.textContent+=' Depois de salvar, você vê o que muda na obra e confirma.';
       };
-      document.getElementById('imp-destino')?.addEventListener('change',efeito);efeito();
+      ['imp-destino','imp-sit'].forEach(i=>document.getElementById(i)?.addEventListener('change',efeito));efeito();
       ok.disabled=false;
     }catch(e){erro.textContent=e.message||String(e);}
   }
+  /** Etapa escolhida na prévia. Proposta que já saiu do orçamento não volta. */
+  const situacaoImportacao=p=>!p||colunaDe(p)===2?Number(document.getElementById('imp-sit').value):Number(p.etapa);
   window.confirmarImportar=async()=>{
     if(!_imp)return;
     const erro=document.getElementById('imp-erro'),ok=document.getElementById('imp-ok');erro.textContent='';
-    const p=propostas.find(x=>x.id===document.getElementById('imp-destino')?.value),data=document.getElementById('imp-data').value;
-    if(!data||data>hojeLocal()){erro.textContent='Informe a data em que a proposta foi enviada.';return;}
-    const pacote={numero:_imp.numero,pacoteObra:p&&p.obraId?null:_imp.texto,pacoteArquivo:_imp.arquivo,data};
+    const p=propostas.find(x=>x.id===document.getElementById('imp-destino')?.value),data=document.getElementById('imp-data').value,sit=situacaoImportacao(p);
+    if(sit!==2&&(!data||data>hojeLocal())){erro.textContent='Informe a data em que a proposta foi enviada.';return;}
+    const pacote={numero:_imp.numero,pacoteObra:p&&p.obraId?null:_imp.texto,pacoteArquivo:_imp.arquivo,dataOrcamento:_imp.dataOrc,...(sit===2?{}:{data})};
     ok.disabled=true;
     try{
       if(p){
-        const v=valorAtual(p),mudou=Math.abs(v-_imp.valor)>=.01,x={};let txt='Arquivo do orçamento atualizado';
-        if(mudou&&!v){x.valor=_imp.valor;x.revisoes=[];txt='Valor importado do orçamento';}
-        else if(mudou){const rev='Rev'+String((p.revisoes||[]).length+1).padStart(2,'0');x.revisoes=[...(p.revisoes||[]),{rev,valor:_imp.valor,motivo:'Importada do orçamento',data:nowStr()}];txt=`${rev} importada do orçamento`;}
+        const e=efeitoImportacao(p),x={};let txt='Arquivo do orçamento atualizado';
+        if(e==='valor'){x.valor=_imp.valor;x.revisoes=[];txt='Valor importado do orçamento';}
+        else if(e==='revisao'){const rev=proximaRev(p);x.revisoes=[...(p.revisoes||[]),{rev,valor:_imp.valor,motivo:'Importada do orçamento',data:nowStr()}];txt=`${rev} importada do orçamento`;}
         const hist=[...(p.hist||[]),{txt,ts:nowStr()}];
-        if(colunaDe(p)===2){x.etapa=4;hist.push({txt:'Movida para Enviados',ts:nowStr()});}
+        if(colunaDe(p)===2&&sit===4){x.etapa=4;hist.push({txt:'Movida para Enviados',ts:nowStr()});}
         await updateDoc(doc(db,'propostas',p.id),{...pacote,...x,hist});
         showToast('Proposta atualizada!');
         if(p.obraId){
@@ -1274,11 +1301,11 @@
         const sel=document.getElementById('imp-cliente').value;
         if(!sel){erro.textContent='Selecione o cliente.';ok.disabled=false;return;}
         const anoImp=Number(document.getElementById('imp-ano').value)||anoNovo();
-        let nome=clientes.find(c=>c.id===sel)?.nome,clienteId=sel;
-        if(sel==='novo'){nome=_imp.clienteNome;const ja=clientes.find(c=>c.nome===nome);clienteId=ja?ja.id:(await addDoc(collection(db,'clientes'),{nome,unidade:'',cnpj:'',telefone:'',email:'',obs:'',contatos:[],criadoEm:serverTimestamp()})).id;}
-        await addDoc(collection(db,'propostas'),{...pacote,ano:anoImp,titulo:_imp.titulo,cliente:nome,clienteId,valor:_imp.valor,revisoes:[],etapa:4,produtos:[],contatos:[],compradorId:'',compradorNome:'',obs:'',hist:[{txt:'Proposta importada do orçamento',ts:nowStr()}],followups:[],criadoEm:serverTimestamp()});
+        const nome=clientes.find(c=>c.id===sel)?.nome;
+        if(!nome){erro.textContent='Este cliente saiu do cadastro. Escolha outro.';ok.disabled=false;return;}
+        await addDoc(collection(db,'propostas'),{data:'',...pacote,ano:anoImp,titulo:_imp.titulo,cliente:nome,clienteId:sel,valor:_imp.valor,revisoes:[],etapa:sit,produtos:[],contatos:[],compradorId:'',compradorNome:'',obs:'',hist:[{txt:'Proposta importada do orçamento',ts:nowStr()}],followups:[],criadoEm:serverTimestamp()});
         if(anoEscolhido()!=='todos')escolherAno(anoImp);
-        showToast('Proposta importada para Enviados!');
+        showToast(`Proposta importada para ${STAGE_SHORT[sit]}!`);
       }
       closeModal('modal-importar');_imp=null;
     }catch(e){console.error(e);erro.textContent='Não foi possível salvar. Tente de novo.';ok.disabled=false;}
@@ -2867,7 +2894,7 @@ body{background:#F6F8FC}
   <div class="modal">
     <div class="mh"><div class="mt">Importar proposta</div><button class="mc" onclick="closeModal('modal-importar')">×</button></div>
     <div class="fg">
-      <div class="fn-dica">Na pasta do orçamento, no OneDrive, escolha o arquivo que começa com <b>pacote-obra</b>.</div>
+      <div class="fn-dica">Na pasta do orçamento, no OneDrive, abra <b>Dados do sistema</b> e escolha o arquivo <b>Pacote da obra</b>. Nada é salvo antes de você confirmar.</div>
       <label class="btn-export fn-arq">Escolher arquivo<input type="file" id="imp-arq" accept=".json,application/json"></label>
       <div id="imp-corpo"></div>
       <div class="fn-erro" id="imp-erro" role="alert"></div>
