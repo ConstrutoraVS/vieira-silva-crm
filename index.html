@@ -17,7 +17,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-  import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged }
+  import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, sendPasswordResetEmail }
     from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
   import { getFirestore, collection, doc, addDoc, updateDoc, deleteDoc, getDoc, getDocs,
     onSnapshot, serverTimestamp, query, orderBy, setDoc, writeBatch, runTransaction }
@@ -38,6 +38,7 @@
 
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
+  auth.languageCode = 'pt-BR'; // idioma dos e-mails de senha
   const db = getFirestore(app);
 
   const STAGES = ['Propostas Quentes','Levantamento técnico','Elab. Orçamento','Precificação','Enviados','Negociação','Fechado / Ganho','Perdido'];
@@ -96,7 +97,7 @@
     const pass=document.getElementById('l-pass').value;
     const err=document.getElementById('login-err');
     if(!email||!pass){err.textContent='Preencha e-mail e senha.';return;}
-    err.textContent='Entrando...';
+    err.classList.remove('ok');err.textContent='Entrando...';
     try {
       await signInWithEmailAndPassword(auth,email,pass);
       err.textContent='';
@@ -106,6 +107,37 @@
       else if(e.code==='auth/too-many-requests') err.textContent='Muitas tentativas. Aguarde alguns minutos.';
       else err.textContent='Erro: '+e.message;
     }
+  };
+  // ---- TROCA DE SENHA ----
+  // Só a própria pessoa troca a senha, pelo link que o Firebase manda para o e-mail dela.
+  // O site não consegue gravar a senha de outro usuário.
+  async function mandarLinkSenha(email){
+    try { await sendPasswordResetEmail(auth,email); return ''; }
+    catch(e) {
+      if(e.code==='auth/invalid-email') return 'E-mail inválido.';
+      if(e.code==='auth/user-not-found') return 'Este e-mail não tem acesso ao sistema.';
+      if(e.code==='auth/too-many-requests') return 'Muitos pedidos seguidos. Aguarde alguns minutos.';
+      if(e.code==='auth/network-request-failed') return 'Sem internet. Tente de novo.';
+      return 'O link não foi enviado: '+e.message;
+    }
+  }
+  window.esqueciSenha = async () => {
+    const campo=document.getElementById('l-user'),err=document.getElementById('login-err'),bt=document.getElementById('l-esqueci'),email=campo.value.trim();
+    err.classList.remove('ok');
+    if(!email){err.textContent='Digite seu e-mail acima e clique de novo.';campo.focus();return;}
+    bt.disabled=true;err.textContent='Enviando...';
+    const erro=await mandarLinkSenha(email);bt.disabled=false;
+    // não confirma se o e-mail tem cadastro: esta tela é aberta a qualquer pessoa
+    if(erro&&!erro.startsWith('Este e-mail')){err.textContent=erro;return;}
+    err.classList.add('ok');err.textContent='Se este e-mail tiver acesso, o link para criar a senha nova chega em alguns minutos. Olhe também o spam.';
+  };
+  window.enviarLinkSenha = async () => {
+    const email=document.getElementById('edit-usuario-email').value,bt=document.getElementById('edit-usuario-link'),av=document.getElementById('edit-usuario-aviso');
+    av.className='us-av';av.textContent='Enviando...';bt.disabled=true;
+    const erro=email?await mandarLinkSenha(email):'Este usuário está sem e-mail no cadastro.';
+    if(document.getElementById('edit-usuario-email').value!==email) return; // já abriu outro usuário
+    bt.disabled=!!email&&!erro;av.className='us-av '+(erro?'erro':'ok');
+    av.textContent=erro||`Link enviado para ${email}. Se não chegar em alguns minutos, olhe o spam.`;
   };
   window.doLogout = async () => { history.replaceState(null,'',location.pathname); await signOut(auth); };
 
@@ -732,8 +764,8 @@
     document.getElementById('edit-usuario-nome').value=u.nome||'';
     document.getElementById('edit-usuario-email').value=u.email||'';
     document.getElementById('edit-usuario-role').value=u.role||'operador';
-    document.getElementById('edit-usuario-senha').value='';
-    document.getElementById('edit-usuario-senha2').value='';
+    document.getElementById('edit-usuario-link').disabled=false;
+    document.getElementById('edit-usuario-aviso').textContent='';
     document.getElementById('modal-editar-usuario').classList.add('open');
   };
 
@@ -1986,7 +2018,8 @@ body{font-family:Archivo,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums
 .field input:focus{border-color:var(--vs-blue);box-shadow:0 0 0 3px rgba(44,116,221,.12)}
 .btn-login{width:100%;padding:13px;font-size:14px;background:var(--vs-blue);color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:700;margin-top:4px;letter-spacing:.02em;transition:background .15s;font-family:inherit}
 .btn-login:hover{background:var(--vs-blue-dark)}
-.login-err{font-size:12px;color:#A32D2D;text-align:center;margin-top:8px;min-height:16px}
+.login-esq{display:block;margin:14px auto 0;padding:6px 10px;font-family:inherit;font-size:14px;font-weight:600;color:#215BC1;background:none;border:none;border-radius:8px;cursor:pointer}.login-esq:hover{text-decoration:underline}.login-err.ok,.us-av.ok{color:#0F6E56}.us-av{font-size:13px;margin-top:10px;color:#535A77}.us-av.erro{color:#A32D2D}
+.login-err{font-size:13px;line-height:1.4;color:#A32D2D;text-align:center;margin-top:8px;min-height:16px}
 
 /* MAIN APP */
 #main-app{display:none;max-width:1440px;margin:0 auto;padding:1.25rem}
@@ -2515,7 +2548,8 @@ body{background:#F6F8FC}
     <div class="field"><label>E-mail</label><input id="l-user" type="email" placeholder="seu@email.com.br" autocomplete="username"></div>
     <div class="field"><label>Senha</label><input id="l-pass" type="password" placeholder="••••••••" autocomplete="current-password"></div>
     <button class="btn-login" onclick="doLogin()">Entrar</button>
-    <div class="login-err" id="login-err"></div>
+    <button type="button" class="login-esq" id="l-esqueci" onclick="esqueciSenha()">Esqueci minha senha</button>
+    <div class="login-err" id="login-err" role="status"></div>
   </div>
 </div>
 
@@ -2947,10 +2981,10 @@ body{background:#F6F8FC}
       <div class="fgf"><label class="fl">E-mail</label><input id="edit-usuario-email" type="email" readonly style="background:#EEF5FE;color:#666D88;cursor:default"></div>
       <div><label class="fl">Perfil</label><select id="edit-usuario-role"><option value="admin">Administrador</option><option value="operador">Operador</option><option value="visualizador">Visualizador (só acompanha obras)</option></select></div>
       <div style="border-top:1px solid #E8EEF7;padding-top:12px;margin-top:4px">
-        <label class="fl" style="color:#dc2626;font-weight:700">🔒 Trocar senha</label>
-        <div style="font-size:11px;color:#666D88;margin-bottom:8px;margin-top:4px">Deixe em branco para não alterar</div>
-        <input id="edit-usuario-senha" type="password" placeholder="Nova senha (mín. 6 caracteres)">
-        <div style="margin-top:8px"><input id="edit-usuario-senha2" type="password" placeholder="Confirmar nova senha"></div>
+        <div class="fl">Senha</div>
+        <div style="font-size:13px;color:#535A77;margin:4px 0 10px">A pessoa recebe um link no e-mail dela e cria a senha nova. Até lá, a senha atual continua valendo.</div>
+        <button type="button" class="btn-sm" id="edit-usuario-link" onclick="enviarLinkSenha()">Enviar link para trocar a senha</button>
+        <div class="us-av" id="edit-usuario-aviso" role="status"></div>
       </div>
     </div>
     <div class="mf"><button class="btn-cancel" onclick="closeModal('modal-editar-usuario')">Cancelar</button><button class="btn-save" onclick="salvarEdicaoUsuario()">Salvar</button></div>
