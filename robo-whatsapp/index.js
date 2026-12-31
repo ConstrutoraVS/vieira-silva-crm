@@ -5,7 +5,9 @@
 //   chamado15h     chama os encarregados para fechar o RDO
 //   lembrete16h    cobra quem não respondeu e avisa os gestores
 //   resumo17h      resumo do dia para os gestores
+//   saude          conferência do CRM, só leitura e só com senha (usada pela ronda automática)
 //   apresentar     mensagem de boas-vindas do Vini quando alguém é cadastrado no CRM
+import crypto from "node:crypto";
 import { onRequest } from "firebase-functions/v2/https";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -20,6 +22,7 @@ import { criarWhatsApp, assinaturaValida, lerWebhook } from "./src/whatsapp.js";
 import { criarIA, criarVoz } from "./src/ia.js";
 import { reduzirFoto } from "./src/imagem.js";
 import * as conversa from "./src/conversa.js";
+import { conferir, lerParaConferir } from "./src/saude.js";
 
 initializeApp();
 const FS = getFirestore();
@@ -29,6 +32,7 @@ const WHATSAPP_TOKEN = defineSecret("WHATSAPP_TOKEN");
 const WHATSAPP_APP_SECRET = defineSecret("WHATSAPP_APP_SECRET");
 const WHATSAPP_VERIFY_TOKEN = defineSecret("WHATSAPP_VERIFY_TOKEN");
 const ANTHROPIC_API_KEY = defineSecret("ANTHROPIC_API_KEY");
+const SAUDE_TOKEN = defineSecret("SAUDE_TOKEN");
 const WHATSAPP_NUMERO_ID = defineString("WHATSAPP_NUMERO_ID", { default: "1418991114641113" });
 
 // A função da fila precisa ficar na mesma região do banco do Firestore (ver README).
@@ -80,6 +84,17 @@ export const processar = onDocumentCreated({ document: "robo_entrada/{wamid}", r
     await d.db.marcarEntrada(msg.wamid, { erro: String(e.message || e).slice(0, 500), erroEm: new Date().toISOString() });
     try { await d.wa.texto(msg.de, "Tive um problema para registrar sua última mensagem. Pode mandar de novo daqui a pouco?"); } catch { /* sem saída */ }
   }
+});
+
+// Conferência do CRM. Só leitura; a resposta traz contagens e números de proposta, sem nomes nem valores.
+const resumoHash = t => crypto.createHash("sha256").update(String(t || "")).digest();
+export const saude = onRequest({ region: REGIAO, secrets: [SAUDE_TOKEN], maxInstances: 1, timeoutSeconds: 60 }, async (req, res) => {
+  const senha = SAUDE_TOKEN.value(), veio = String(req.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!senha || !crypto.timingSafeEqual(resumoHash(veio), resumoHash(senha))) return res.sendStatus(401);
+  if (req.method !== "GET") return res.sendStatus(405);
+  res.set("Cache-Control", "no-store");
+  try { const agora = new Date(); return res.json(conferir(await lerParaConferir(FS, agora), agora)); }
+  catch (e) { logger.error("conferência falhou", e); return res.status(500).json({ situacao: "erro" }); }
 });
 
 // Cadastro no CRM: quando o admin pede a apresentação (boasVindasPedidoEm), o robô manda uma vez.
