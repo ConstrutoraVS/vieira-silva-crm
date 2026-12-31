@@ -283,6 +283,9 @@ async function rotear(partes, modo) {
   if (!modo && partes[1] === "rdo") { location.replace("#rdo/" + partes.join("/")); return; }
   S.modoHub = modo || null;
   await assinarGeral();
+  // #rdo/robo: o robô abre por cima da lista de clientes
+  const robo = modo === "rdo" && partes[0] === "robo";
+  if (robo) { history.replaceState(null, "", "#rdo"); partes = []; }
   let [obraId, aba, ...resto] = partes;
   // no RDO: #rdo (clientes) · #rdo/equipamentos · #rdo/~<cliente> · #rdo/<obra>/rdo/<data>
   S.eq = modo === "rdo" && obraId === "equipamentos";
@@ -296,6 +299,7 @@ async function rotear(partes, modo) {
   const o = obraAtual();
   if (modo === "rdo" && o && !o.legado && !resto[0]) { S.ui.rdoObra = o.id; location.replace("#rdo/~" + slugCliente(clienteDaObra(o))); return; }
   desenhar();
+  if (robo) roboWhatsapp();
 }
 
 function abrirObra(id) {
@@ -332,7 +336,6 @@ function desenharErro(e) {
 const raizHub = () => S.modoHub === "rdo" ? "#rdo" : "#acompanhamento";
 function desenhar() {
   const rdo = S.modoHub === "rdo";
-  document.querySelector("#obras-app .tp-m span").textContent = rdo ? "RDO" : "Gestão de Obras";
   document.querySelector("#obras-app .obra-voltar").setAttribute("href", raizHub());
   const lista = $("obras-lista"), det = $("obra-detalhe");
   const o = obraAtual();
@@ -1429,6 +1432,7 @@ function editarCronograma() {
   if (!linhas.length) { novaLinhaEd("etapa"); return; }
   renderEditorCron();
 }
+const mudouEd = () => { const m = mudancasEd(); return m.novas.some(l => l.descricao.trim()) || m.tiradas.length + m.nomes.length + m.prazos.length > 0; };
 const tarefasEd = () => S.ui.cronEd.linhas.filter(l => l.tipo === "tarefa");
 const guardarPasso = () => { const e = S.ui.cronEd; e.passos.push(e.linhas.map(l => ({ ...l }))); if (e.passos.length > 50) e.passos.shift(); };
 /** Linhas de dentro de uma etapa ou subetapa, em qualquer nível. */
@@ -2212,7 +2216,7 @@ function renderEquipamentos(el) {
   const bloco = (t, sub, l) => { const v = l.filter(casa); return v.length ? `<section class="go-sec eq-b"><h3>${t} <span>${somaEquip(v)}</span></h3>${sub ? `<p>${sub}</p>` : ""}${v.map(linhaEquip).join("")}</section>` : ""; };
   const porCliente = gruposRdo(obras).flatMap(g => g.obras.map(o => bloco(esc(g.nome), esc(o.nome) + (o.situacao === "concluida" ? " · obra concluída" : ""), equipDe(o.id))));
   const corpo = [bloco("Falta dizer onde está", "Saíram da obra e ninguém informou o destino.", perdidos), bloco("Escritório", "Reserva", reserva), ...porCliente].join("");
-  el.innerHTML = `${topoRdo("equipamentos")}
+  el.innerHTML = `${topoRdo("Equipamentos")}
     <div class="ob-qs eq-qs">${[[somaEquip(S.equip), "equipamentos da empresa"], [somaEquip(nasObras), "em obras"], [somaEquip(reserva), "reserva no escritório"], [somaEquip(S.equip.filter(comProblema)), "com problema"]].map(([n, t]) => `<div class="ob-q"><b>${n}</b><span>${t}</span></div>`).join("")}</div>
     <div class="go-toolbar"><input id="eq-busca" class="go-busca" placeholder="Buscar equipamento" aria-label="Buscar equipamento" value="${esc(busca)}"><button class="btn-new" onclick="GO.abrirEquip('')">+ Equipamento</button></div>
     ${S.equip.length ? `<div class="eq-g">${corpo || `<p class="ob-nada">Nenhum equipamento com esse nome.</p>`}</div>` : `<div class="obra-vazio"><h3>Nenhum equipamento cadastrado</h3><p>Cadastre as máquinas e equipamentos da empresa e diga onde está cada um. O robô passa a perguntar deles todo dia.</p></div>`}`;
@@ -2253,11 +2257,7 @@ const diaSem = iso => DIAS[new Date(iso + "T12:00").getDay()];
 const pessoasRdo = r => (r.maoDeObra || []).reduce((s, m) => s + (Number(m.qtd) || 0), 0);
 const contar = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 const linkRdo = r => `#rdo/${encodeURIComponent(r.obraId)}/rdo/${r.id}`;
-function topoRdo(aba) {
-  const admin = C.perfil() === "admin";
-  return `<div class="obras-intro go-intro"><div><h2>Relatório diário de obra</h2></div>${admin ? `<div class="go-acoes"><button class="btn-export" onclick="GO.roboWhatsapp()">Robô do WhatsApp</button></div>` : ""}</div>
-    ${admin ? `<nav class="rc-abas" aria-label="RDO"><a href="#rdo" class="${aba === "clientes" ? "on" : ""}">Clientes</a><a href="#rdo/equipamentos" class="${aba === "equipamentos" ? "on" : ""}">Equipamentos</a></nav>` : ""}`;
-}
+const topoRdo = titulo => `<div class="obras-intro go-intro"><div><h2>${titulo}</h2></div></div>`;
 function renderRdoHub() {
   const el = $("obras-lista"), grupos = gruposRdo(S.obras), g = S.cli && grupos.find(x => x.chave === S.cli);
   if (S.eq) { soltarHub(); if (C.perfil() === "admin") return renderEquipamentos(el); el.innerHTML = `<div class="obra-vazio"><h3>Somente administradores</h3></div>`; return; }
@@ -2281,7 +2281,7 @@ function renderRdoHub() {
         ${o.situacao === "em_andamento" ? `<div class="rc-s" role="img" aria-label="RDOs dos últimos 7 dias: ${dias.filter(d => l.some(r => r.data === d && r.status !== "cancelado")).length}">${dias.map(d => { const r = l.find(y => y.data === d && y.status !== "cancelado"); return `<i class="${r ? "d-" + r.status : ""}" title="${fmtData(d)}: ${r ? STATUS_RDO[r.status] : "sem RDO"}">${diaSem(d).charAt(0).toUpperCase()}</i>`; }).join("")}</div>` : ""}</div>`; }).join("")}
       <div class="obra-go">Ver relatórios →</div></a>`;
   };
-  el.innerHTML = `${topoRdo("clientes")}
+  el.innerHTML = `${topoRdo("Relatório diário de obra")}
     ${grupos.length ? `<div class="ob-qs"><div class="ob-q"><b>${feitos}<small> de ${andamento.length}</small></b><span>RDOs de hoje</span></div><div class="ob-q"><b>${pend.length}</b><span>aguardando aprovação</span></div><div class="ob-q"><b>${abertos.filter(x => x.chave !== "sem-cliente").length}</b><span>clientes com obra aberta</span></div></div>
     ${pend.length ? `<section class="go-sec"><h3>Aguardando aprovação</h3><div class="rc-p">${pend.slice(0, 6).map(r => `<a href="${linkRdo(r)}"><b>${fmtData(r.data)}</b><span>${esc(nomeObra(r.obraId))}</span><span class="go-muted">${contar(pessoasRdo(r), "pessoa", "pessoas")} · ${contar((r.fotos || []).length, "foto", "fotos")}</span></a>`).join("")}</div>${pend.length > 6 ? `<p class="go-muted">E mais ${pend.length - 6}, dentro de cada cliente.</p>` : ""}</section>` : ""}
     <div class="obras-grid rc-g">${abertos.map(card).join("")}</div>
@@ -3516,6 +3516,8 @@ async function roboWhatsapp() {
   };
 }
 window.GO = {
+  naoSalvo: () => !!(S.rdoEd && S.rdoEd.dirty) || !!(S.ui.cronEd && S.obraId && S.aba === "tarefas" && mudouEd()),
+  podeSair: async () => { if ((await perguntar("Sair sem salvar?", "O que você mudou nesta tela ainda não foi salvo.", { botao: "Sair sem salvar", perigo: true })) === null) return false; S.ui.cronEd = null; return true; },
   fecharModal, roboWhatsapp, novaObra, tirarObra, trazerObra, migrarLegadas, criarDemo, apagarDemo,
   abrirItem, excluirItem, mover, ajustarProducao, fecharSemana: s => fecharSemana(s), anexarItem, removerAnexoItem, carregarHistItem, baixarArquivo,
   alternar: id => { S.ui.abertos.has(id) ? S.ui.abertos.delete(id) : S.ui.abertos.add(id); renderLinhas(); },
@@ -3527,7 +3529,7 @@ window.GO = {
   trazerCronograma, obraPeloOrcamento, atualizarOrcamento: (...a) => atualizarOrcamento(...a), editarCronograma, novaLinhaEd, salvarEd,
   tirarLinhaEd: id => { const e = S.ui.cronEd, fora = new Set([id, ...dentroEd(id).map(l => l.id)]); guardarPasso(); e.linhas = e.linhas.filter(l => !fora.has(l.id)); renderEditorCron(); },
   desfazerEd: () => { const e = S.ui.cronEd; if (e.passos.length) e.linhas = e.passos.pop(); e.aviso = ""; e.base = null; renderEditorCron(); },
-  sairEd: async () => { const m = mudancasEd(), n = m.novas.filter(l => l.descricao.trim()).length + m.tiradas.length + m.nomes.length + m.prazos.length; if (n && (await perguntar("Descartar", "O que você mudou no cronograma não será salvo.", { botao: "Descartar", perigo: true })) === null) return; S.ui.cronEd = null; desenhar(); },
+  sairEd: async () => { if (mudouEd() && (await perguntar("Descartar", "O que você mudou no cronograma não será salvo.", { botao: "Descartar", perigo: true })) === null) return; S.ui.cronEd = null; desenhar(); },
   verEtapa: id => { Object.assign(S.ui, { visao: "cron", cronFiltro: "", cronAbertos: new Set([id]) }); },
   limparFiltros: () => { Object.assign(S.ui, { busca: "", situacao: "", resp: "", etapa: "", prazo: "", soEtapas: false, ocultarConcluidas: false, limite: 600 }); renderTarefas(); },
   filtrarEtapa: id => { S.ui.etapa = id; },
@@ -3677,7 +3679,6 @@ details.go-box summary{cursor:pointer}
 .go-novo-rdo{display:flex;align-items:flex-end;gap:8px}.go-novo-rdo input{width:auto}.go-novo-rdo .fl{align-self:center}
 .go-rdo-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:#fff;border-radius:12px;padding:10px 16px;box-shadow:0 1px 4px rgba(0,0,0,.08);margin-bottom:10px}
 .go-rdo-titulo{font-size:18px;font-weight:800}.go-rdo-titulo small{display:block;font:600 12.5px Archivo,sans-serif;letter-spacing:0;color:#535A77}
-.rc-abas{display:inline-flex;gap:4px;background:#fff;border:1px solid #E1E9F5;border-radius:12px;padding:4px;margin-bottom:16px}.rc-abas a{padding:9px 18px;border-radius:9px;font-size:14px;font-weight:600;color:#535A77;text-decoration:none}.rc-abas a:hover{background:#F1F5FB}.rc-abas a.on{background:var(--vs-blue);color:#fff}
 .ob-q b small{font-size:.5em;font-weight:700;letter-spacing:0}div.ob-q{cursor:default}
 .rc{display:flex;flex-direction:column;background:#fff;border-radius:16px;padding:18px 20px;box-shadow:0 1px 2px rgba(33,33,79,.05),0 8px 24px -12px rgba(33,33,79,.16);color:#21214F;text-decoration:none;transition:transform .15s,box-shadow .15s}.rc:hover{transform:translateY(-2px);box-shadow:0 14px 30px -12px rgba(33,33,79,.28)}.rc .ob-cl-n{font-size:16px}.rc .ob-cl-n small{display:block;font-size:12.5px;font-weight:400;color:#535A77;margin-top:2px}.rc .obra-go{margin-top:auto;padding-top:12px}
 .rc-o{border-top:1px solid #EDF1F7;padding:11px 0}.rc-o>div:first-child{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13.5px;font-weight:600}.rc-o .go-chip,.rc-o .go-sit{flex:none}
@@ -3696,7 +3697,7 @@ details.go-box summary{cursor:pointer}
 .eq-a{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;font-size:13px}.eq-a a{color:var(--vs-blue)}
 .go-linha-mv{display:grid;grid-template-columns:140px 1fr 1.2fr 30px;gap:6px;margin-bottom:6px;align-items:center}.go-eq2{gap:26px}
 @media(max-width:980px){.rc-2{grid-template-columns:minmax(0,1fr)}.eq-g{columns:1}}
-@media(max-width:700px){.eq-qs{grid-template-columns:repeat(2,minmax(0,1fr))}.rc-r{flex-wrap:wrap;gap:12px;padding:12px 14px}.rc-i{flex:1 1 60%}.rc-f{width:100%;padding-left:64px;box-sizing:border-box}.go-linha-mv{grid-template-columns:1fr 1fr 30px}.go-linha-mv>:nth-child(3){grid-column:1/3;grid-row:2}.go-novo-rdo{flex-wrap:wrap;width:100%}.rc-abas{display:flex}.rc-abas a{flex:1;text-align:center}}
+@media(max-width:700px){.eq-qs{grid-template-columns:repeat(2,minmax(0,1fr))}.rc-r{flex-wrap:wrap;gap:12px;padding:12px 14px}.rc-i{flex:1 1 60%}.rc-f{width:100%;padding-left:64px;box-sizing:border-box}.go-linha-mv{grid-template-columns:1fr 1fr 30px}.go-linha-mv>:nth-child(3){grid-column:1/3;grid-row:2}.go-novo-rdo{flex-wrap:wrap;width:100%}}
 
 .go-linha3{display:grid;grid-template-columns:1.4fr 1fr 70px 30px;gap:6px;margin-bottom:6px;align-items:center}
 .go-qtd{text-align:right}

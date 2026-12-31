@@ -59,6 +59,7 @@
   let unsubPropostas, unsubAlertas, unsubClientes, unsubUsuarios, unsubCompradores;
   let currentUserRole = 'operador';
   const ROLE_LABEL = { admin:'ADM', operador:'OPERADOR', visualizador:'VISUALIZAÇÃO', bloqueado:'SEM ACESSO' };
+  const NOME_PERFIL = { admin:'Administrador', operador:'Operador', visualizador:'Só visualização' };
   const AVISO_SEM_ACESSO='Seu acesso foi retirado. Fale com o administrador.';
   let followupPropostaId=null;
 
@@ -74,22 +75,14 @@
       const uName=user.email.split('@')[0];
       document.getElementById('user-label').textContent=uName;
       document.getElementById('user-inicial').textContent=uName.slice(0,2).toUpperCase();
-      const hubUser=document.getElementById('hub-user');
-      if(hubUser) hubUser.textContent=uName;
-      const hubBadge=document.getElementById('hub-role');
-      if(hubBadge) hubBadge.textContent = ROLE_LABEL[currentUserRole] || 'OPERADOR';
-      const obrasBadge=document.getElementById('obras-role');
-      if(obrasBadge) obrasBadge.textContent = ROLE_LABEL[currentUserRole] || 'OPERADOR';
-      const obrasUser=document.getElementById('obras-user');
-      if(obrasUser) obrasUser.textContent=uName;
+      document.getElementById('role-badge').textContent=NOME_PERFIL[currentUserRole]||'Operador';
+      document.querySelectorAll('#menu [data-perfis]').forEach(e=>{e.hidden=!e.dataset.perfis.split(' ').includes(currentUserRole);});
+      document.body.classList.add('com-menu');
       window.rotearModulo();
-      const usuariosTab = document.getElementById('tab-usuarios');
-      if (usuariosTab) usuariosTab.style.display = currentUserRole === 'admin' ? 'block' : 'none';
-      const badge = document.getElementById('role-badge');
-      if (badge) badge.textContent = ROLE_LABEL[currentUserRole] || 'OPERADOR';
       subscribeAll();
     } else {
       document.getElementById('login-screen').style.display='flex';
+      document.body.classList.remove('com-menu');fecharGaveta();painelAtual='dashboard';
       document.getElementById('main-app').style.display='none';
       document.getElementById('module-hub').style.display='none';
       document.getElementById('obras-app').style.display='none';
@@ -136,12 +129,14 @@
     if (podeEntrar(MODULOS[alvo])) {
       hub.style.display='none';
       document.getElementById(MODULOS[alvo].tela).style.display='block';
-      if (alvo === 'acompanhamento') window.rotearObras(partes.slice(1));
+      if (alvo === 'comercial') abrirPainel(partes[1]);
+      else if (alvo === 'acompanhamento') window.rotearObras(partes.slice(1));
       else if (alvo === 'rdo') window.rotearObras(partes.slice(1), 'rdo');
     } else {
       hub.style.display='flex';
       atualizarCardsHub();
     }
+    marcarMenu();
     window.scrollTo(0,0);
   };
 
@@ -172,8 +167,6 @@
     location.hash = nome;
   };
 
-  window.voltarModulos = () => { location.hash = ''; history.replaceState(null,'',location.pathname); window.rotearModulo(); };
-
   // ---- GESTÃO E ACOMPANHAMENTO DE OBRAS ----
   // Todo o módulo (obras, EAP, RDO, painel, mapa) fica em obras/gestao-obras.js.
   // Import dinâmico: se o módulo falhar, o Comercial continua funcionando.
@@ -192,6 +185,7 @@
   };
 
   window.addEventListener('hashchange', () => window.rotearModulo());
+  window.addEventListener('popstate', () => { if (!location.hash) window.rotearModulo(); });
 
   document.addEventListener('DOMContentLoaded',()=>{
     const lpass = document.getElementById('l-pass');
@@ -1296,7 +1290,7 @@
     <section class="pn-c"><div class="pn-h"><h3>Clientes ${periodo}</h3>${cls.length>8?`<button class="fn-link" onclick="verTodosClientes()">Ver todos os ${cls.length}</button>`:''}</div>
       ${cls.length?`<div class="pn-tw"><table class="pn-t"><tr><th>Cliente</th><th>Enviadas</th><th>Ganhas</th><th>Perdidas</th><th>Aguardando</th><th>Valor ganho</th></tr>${cls.slice(0,8).map(c=>`<tr><td><span class="pn-av" aria-hidden="true">${escH(c.nome.trim().charAt(0).toUpperCase())}</span>${escH(c.nome)}</td><td>${c.t}</td><td>${c.g}</td><td>${c.p}</td><td>${c.a}</td><td>${c.v?milReais(c.v):'—'}</td></tr>`).join('')}</table></div>`:'<div class="pn-vazio">Nenhuma proposta enviada ainda.</div>'}</section>`;
   }
-  window.verTodosClientes=()=>{showPanel('funil',document.querySelector('.tab[onclick*="\'funil\'"]'));verFunil('cliente');};
+  window.verTodosClientes=()=>{location.hash='#comercial/funil';verFunil('cliente');};
 
   // ---- SERVIÇOS ----
   let _srvEditId = null;
@@ -1714,32 +1708,55 @@
     window.renderRevisoesProposta();
   };
 
-  // ---- PAINEL ----
-  window.showPanel=(name,el)=>{
-    document.querySelectorAll('#main-app .panel').forEach(p=>p.classList.remove('active'));
-    document.querySelectorAll('#main-app .tab').forEach(t=>{t.classList.remove('active');t.removeAttribute('aria-current');});
-    document.getElementById('panel-'+name)?.classList.add('active');
-    if(el){el.classList.add('active');el.setAttribute('aria-current','page');el.scrollIntoView({block:'nearest',inline:'nearest'});}
-    if(el?.id!=='tab-cadastros') document.getElementById('cad-nome').textContent='Cadastros';
-  };
-  window.irCadastro=(name,nome)=>{fecharMenus();document.getElementById('cad-nome').textContent=nome;showPanel(name,document.getElementById('tab-cadastros'));};
-
-  // Menus do topo: abrem embaixo do botão e fecham ao clicar fora, rolar ou apertar Esc.
-  let _menuBotao=null;
-  function fecharMenus(){
-    document.querySelectorAll('.tp-menu').forEach(m=>m.hidden=true);
-    _menuBotao?.setAttribute('aria-expanded','false');_menuBotao=null;
+  // ---- MENU LATERAL ----
+  // Cada tela do Comercial tem endereço próprio (#comercial/<tela>), então o Voltar do navegador funciona.
+  const PAINEIS={dashboard:null,funil:null,servicos:()=>renderServicos(),nf:()=>renderNotasFiscais(),alertas:null,clientes:null,compradores:null,usuarios:null};
+  let painelAtual='dashboard';
+  /** Sem nome (ou com nome desconhecido), volta à última tela aberta. */
+  function abrirPainel(nome){
+    if(!(nome in PAINEIS)||(nome==='usuarios'&&currentUserRole!=='admin')) nome=painelAtual;
+    painelAtual=nome;
+    if(location.hash!=='#comercial/'+nome) history.replaceState(null,'','#comercial/'+nome);
+    document.querySelectorAll('#main-app .panel').forEach(p=>p.classList.toggle('active',p.id==='panel-'+nome));
+    PAINEIS[nome]?.();
   }
-  window.abrirMenu=(id,botao)=>{
-    const mesmo=_menuBotao===botao;fecharMenus();if(mesmo)return;
-    const m=document.getElementById(id),r=botao.getBoundingClientRect();
-    m.hidden=false;_menuBotao=botao;botao.setAttribute('aria-expanded','true');
-    m.style.top=r.bottom+6+'px';m.style.left=Math.max(8,Math.min(r.left,document.documentElement.clientWidth-m.offsetWidth-8))+'px';
-    [...m.querySelectorAll('button')].find(b=>b.offsetParent!==null||b.offsetWidth)?.focus({preventScroll:true});
-  };
-  document.addEventListener('click',e=>{if(_menuBotao&&!e.target.closest('.tp-menu')&&!_menuBotao.contains(e.target))fecharMenus();});
-  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&_menuBotao){const b=_menuBotao;fecharMenus();b.focus();}});
-  window.addEventListener('scroll',fecharMenus,{passive:true});window.addEventListener('resize',fecharMenus);
+  const menu=document.getElementById('menu'),btMenu=document.getElementById('mn-abrir'),btLargura=document.getElementById('mn-largura');
+  const guardado=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v);}catch(e){return null;}};
+  function abrirGrupo(g,sim){g.classList.toggle('fechado',!sim);g.querySelector('.mn-t').setAttribute('aria-expanded',sim);}
+  /** Destaca no menu a tela aberta, pelo endereço. */
+  function marcarMenu(){
+    const [m='',t='']=location.hash.replace('#','').split('/');
+    const alvo=m==='comercial'?'#comercial/'+painelAtual:m==='acompanhamento'?'#acompanhamento':m==='rdo'?(t==='equipamentos'?'#rdo/equipamentos':'#rdo'):'#';
+    let nome='Início';
+    menu.querySelectorAll('a').forEach(a=>{
+      const on=a.getAttribute('href')===alvo;a.classList.toggle('on',on);
+      if(on){a.setAttribute('aria-current','page');nome=a.querySelector('span').textContent;const g=a.closest('.mn-g');if(g)abrirGrupo(g,true);}
+      else a.removeAttribute('aria-current');
+    });
+    document.getElementById('mn-onde').textContent=nome;
+    fecharGaveta();
+  }
+  function fecharGaveta(){if(!document.body.classList.contains('gaveta'))return;document.body.classList.remove('gaveta');btMenu.setAttribute('aria-expanded','false');btMenu.focus({preventScroll:true});}
+  btMenu.addEventListener('click',()=>{document.body.classList.add('gaveta');btMenu.setAttribute('aria-expanded','true');(menu.querySelector('a.on')||menu.querySelector('a')).focus({preventScroll:true});});
+  document.getElementById('mn-fundo').addEventListener('click',fecharGaveta);
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')fecharGaveta();});
+  function larguraMenu(estreito){document.body.classList.toggle('estreito',estreito);btLargura.setAttribute('aria-expanded',!estreito);btLargura.title=estreito?'Abrir o menu':'Recolher o menu';btLargura.setAttribute('aria-label',btLargura.title);}
+  btLargura.addEventListener('click',()=>{const e=!document.body.classList.contains('estreito');larguraMenu(e);guardado('vs-menu-estreito',e?'1':'');});
+  larguraMenu(guardado('vs-menu-estreito')==='1');
+  const gruposFechados=()=>[...menu.querySelectorAll('.mn-g.fechado')].map(g=>g.dataset.g).join(' ');
+  menu.querySelectorAll('.mn-g').forEach(g=>{
+    if((guardado('vs-menu-fechados')||'').split(' ').includes(g.dataset.g)) abrirGrupo(g,false);
+    g.querySelector('.mn-t').addEventListener('click',()=>{abrirGrupo(g,g.classList.contains('fechado'));guardado('vs-menu-fechados',gruposFechados());});
+  });
+  menu.addEventListener('click',async e=>{
+    const a=e.target.closest('a');if(!a||e.ctrlKey||e.metaKey||e.shiftKey)return;
+    e.preventDefault();
+    if(window.GO?.naoSalvo?.()&&!await window.GO.podeSair()) return;
+    const h=a.getAttribute('href');
+    if(h==='#'){history.pushState(null,'',location.pathname);window.rotearModulo();}
+    else if(location.hash===h) window.rotearModulo();
+    else location.hash=h;
+  });
 
   /** Número vermelho nas abas: alertas (manuais e automáticos) de hoje ou vencidos e notas em atraso, de qualquer ano. */
   function contarAvisos(){
@@ -2012,12 +2029,6 @@ body{font-family:Archivo,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums
 
 /* SELETOR DE MÓDULOS */
 #module-hub{display:none;flex-direction:column;min-height:100vh;background:linear-gradient(135deg,#181840 0%,#21214F 50%,#21214F 100%);padding:1.25rem}
-.hub-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;max-width:1100px;width:100%;margin:0 auto}
-.hub-top .user-pill{background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.15)}
-.hub-top .btn-sm{background:transparent;border-color:rgba(255,255,255,.3);color:#fff}
-.hub-top .btn-sm:hover{background:rgba(255,255,255,.1)}
-.hub-logo{background:#fff;border-radius:10px;padding:8px 14px;display:flex;align-items:center}
-.hub-logo img{height:34px;width:auto}
 .hub-main{flex:1;display:flex;flex-direction:column;justify-content:center;max-width:1100px;width:100%;margin:0 auto;padding:2.5rem 0}
 .hub-kicker{font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--vs-blue-mid)}
 .hub-title{font-size:30px;font-weight:800;color:#fff;margin:6px 0 4px}
@@ -2081,7 +2092,7 @@ body{font-family:Archivo,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums
 
 /* KANBAN */
 .kanban-wrap{overflow-x:auto;padding-bottom:8px}
-.kanban{display:grid;grid-template-columns:repeat(6,minmax(180px,1fr));gap:10px;min-width:1130px}
+.kanban{display:grid;grid-template-columns:repeat(6,minmax(168px,1fr));gap:10px;min-width:1060px}
 .stage{background:#E7EFFA;border-radius:10px;padding:10px;min-height:100px}
 .stage.drag-over{background:#D4EEFF;outline:2px dashed var(--vs-blue)}
 .pn-g{display:grid;gap:14px;margin-bottom:14px}.pn-4{grid-template-columns:repeat(4,1fr)}.pn-2{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
@@ -2146,23 +2157,7 @@ body{font-family:Archivo,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums
 .fn-dica{font-size:13px;color:#535A77;line-height:1.5}
 .fn-erro{font-size:13px;color:#A32D2D}
 .fn-arq{align-self:flex-start;cursor:pointer}.fn-arq input{display:none!important}
-.tp{position:sticky;top:8px;z-index:40;display:flex;align-items:center;gap:14px;background:#fff;border-radius:12px;padding:7px 12px;margin-bottom:12px;box-shadow:0 1px 5px rgba(33,33,79,.1)}
-.tp-m{display:flex;align-items:center;gap:9px;padding-right:14px;border-right:1px solid #e3e9f2}.tp-m img{width:32px;height:32px}
-.tp-m b{display:block;font-size:13px;color:var(--vs-blue-dark);white-space:nowrap;line-height:1.2}.tp-m span{display:block;font-size:11px;line-height:1.3;color:#5D6480}
-.tp-n{display:flex;gap:2px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}.tp-n::-webkit-scrollbar{display:none}
-.tp svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
-.tp .tab{display:flex;align-items:center;gap:6px;padding:8px 12px;font-size:13px;font-weight:600;color:#535A77;border-radius:8px}
-.tp .tab:hover{background:#f1f5fb;color:var(--vs-blue-dark)}.tp .tab.active{background:var(--vs-blue);color:#fff;box-shadow:none}
 .tp-c{min-width:17px;padding:1px 5px;border-radius:9px;background:#C33434;color:#fff;font-size:10px;font-weight:700;text-align:center;line-height:15px}
-.tp-d{display:flex;align-items:center;gap:8px}
-.tp-b{display:flex;align-items:center;gap:6px;font-family:inherit;font-size:12px;font-weight:600;color:var(--vs-blue-dark);background:#fff;border:1px solid #d5deea;border-radius:8px;padding:7px 11px;cursor:pointer}.tp-b:hover{background:#f1f5fb}
-.tp-u{width:33px;height:33px;border-radius:50%;border:none;background:#D4EEFF;color:var(--vs-blue-dark);font-family:inherit;font-size:12px;font-weight:700;cursor:pointer}.tp-u:hover{background:#BFE2FA}
-.tp-menu{position:fixed;z-index:60;min-width:170px;background:#fff;border:1px solid #dde5f0;border-radius:10px;padding:5px;box-shadow:0 8px 24px rgba(33,33,79,.16)}
-.tp-menu button{display:block;width:100%;text-align:left;font-family:inherit;font-size:13px;color:#21214F;background:none;border:none;border-radius:7px;padding:8px 11px;cursor:pointer}.tp-menu button:hover{background:#f1f5fb}
-.tp-q{padding:7px 11px 9px;border-bottom:1px solid #e8edf5;margin-bottom:4px}.tp-q b{display:block;font-size:13px}.tp-q span{font-size:11px;color:#5D6480}
-.tp button:focus-visible,.tp-menu button:focus-visible{outline:2px solid var(--vs-blue-cyan);outline-offset:-2px}
-@media(max-width:1080px){.tp{flex-wrap:wrap;gap:8px 14px}.tp-m{border:none;flex:1}.tp-n{order:3;flex:1 0 100%}}
-@media(max-width:760px){.tp{position:static}}
 #imp-corpo{display:flex;flex-direction:column;gap:12px}
 .fn-resumo{background:#f3f7fd;border-radius:9px;padding:12px 14px;font-size:13px;color:#434A68;line-height:1.6}
 .fn-resumo b{color:#21214F}
@@ -2406,19 +2401,11 @@ body{font-family:Archivo,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums
 #login-screen,#module-hub{background:repeating-linear-gradient(45deg,rgba(44,116,221,.13) 0 1.5px,transparent 1.5px 46px),#21214F}
 .login-card{border-radius:18px;padding:2.75rem 2.5rem;position:relative;overflow:hidden}.login-card::before{content:'';position:absolute;inset:0 0 auto;height:6px;background:linear-gradient(90deg,#2C74DD 0 72%,#D4EEFF 72%)}
 .login-img{width:210px;height:auto;display:block}
-.hub-logo{background:none;padding:0}.hub-logo img{height:58px}
 .hub-kicker{color:#D4EEFF}.hub-sub{color:rgba(212,238,255,.8)}.hub-footer{color:rgba(212,238,255,.6)}
 .hub-icon{background:#21214F;color:#D4EEFF}.hub-icon svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .hub-card::before{background:var(--vs-blue)}.hub-card:hover .hub-icon{background:var(--vs-blue);color:#fff}
-.tp{background:#21214F;padding:8px 14px;box-shadow:0 4px 16px rgba(33,33,79,.22)}
-.tp-m{border-right-color:rgba(212,238,255,.2);gap:12px}.tp-m img{width:auto;height:38px}.tp-m span{font-size:12px;font-weight:600;color:#D4EEFF}
-.tp .tab{color:#C3D3EE}.tp .tab:hover{background:rgba(212,238,255,.12);color:#fff}.tp .tab.active{background:var(--vs-blue);color:#fff}
-.tp-b{background:transparent;border-color:rgba(212,238,255,.35);color:#D4EEFF}.tp-b:hover{background:rgba(212,238,255,.14)}
-.tp button:focus-visible{outline-color:#D4EEFF}
-.tp-u{background:#D4EEFF}.tp .tp-d{margin-left:auto}
-.tp .user-pill{background:rgba(212,238,255,.12);border-color:transparent;color:#D4EEFF}
 .stage{border-top:3px solid #C5DBF5}.obra-card{border-top-color:var(--vs-blue)}
-#obras-app .tp-m{border-right:none}#obra-tabs{background:#fff;border:1px solid #E1E9F5}#obra-tabs .tab{color:#535A77;font-size:13px;font-weight:600}#obra-tabs .tab:hover{background:#F1F5FB;color:var(--vs-blue-dark)}#obra-tabs .tab.active{background:var(--vs-blue);color:#fff;box-shadow:none}#obras-app .go-intro{margin-bottom:12px}#obras-app .go-intro p{margin-bottom:0}
+#obra-tabs{background:#fff;border:1px solid #E1E9F5}#obra-tabs .tab{color:#535A77;font-size:13px;font-weight:600}#obra-tabs .tab:hover{background:#F1F5FB;color:var(--vs-blue-dark)}#obra-tabs .tab.active{background:var(--vs-blue);color:#fff;box-shadow:none}#obras-app .go-intro{margin-bottom:12px}#obras-app .go-intro p{margin-bottom:0}
 @media(max-width:760px){.pn-q b{font-size:21px}}
 .mh{border-bottom-color:#E8EEF7}.toast{background:#21214F}
 
@@ -2446,11 +2433,6 @@ body{background:#F6F8FC}
 .hub-card[data-modulo=comercial]{background:#2C74DD}.hub-card[data-modulo=comercial] :is(.hub-name,.hub-desc,.hub-go){color:#fff}.hub-card[data-modulo=comercial] .hub-foot{border-color:rgba(255,255,255,.3)}.hub-card[data-modulo=comercial] .hub-icon{background:#fff;color:#2C74DD}
 .hub-card[data-modulo=acompanhamento]{background:#D4EEFF}.hub-card[data-modulo=acompanhamento] .hub-foot{border-color:rgba(33,33,79,.14)}.hub-card[data-modulo=acompanhamento] .hub-desc{color:#434A68}.hub-card[data-modulo=acompanhamento] .hub-go{color:#21214F}
 @media(max-width:820px){#module-hub{padding:1.25rem}.hub-card{min-height:0}.hub-icon{width:50px;height:50px;margin-bottom:16px}#module-hub::before{width:460px;height:450px;right:-150px;top:-60px}}
-/* barra do topo de ponta a ponta */
-.tp{top:0;margin:-1.25rem 0 20px;border-radius:0;padding:11px 0;box-shadow:0 0 0 100vmax #21214F;clip-path:inset(0 -100vmax)}
-.tp .tab{border-radius:99px;padding:9px 14px}.tp .tab.active{background:#D4EEFF;color:#21214F}.tp-b,.tp .user-pill{border-radius:99px}
-.tp-m img{height:42px}
-@media(max-width:820px){#obras-app .tp{margin-top:-.75rem}}
 /* títulos e filtros */
 .fn-titulo,.panel>.sec-header .sec-title,.obras-intro h2{font-size:26px;letter-spacing:-.025em}.fn-top{margin-bottom:16px}
 .fn-top :is(input,select,.btn-new,.btn-export),.fn-seg button{font-size:13px;min-height:36px;border-radius:10px}.fn-seg{border-radius:12px;background:#E6EDF8}.fn-seg button{padding:0 14px;min-height:32px}
@@ -2478,6 +2460,43 @@ body{background:#F6F8FC}
 @media(prefers-reduced-motion:reduce){.stage .card:hover,.hub-card:hover{transform:none}}
 @media(max-width:760px){.pn-q{padding:16px}.pn-q b{font-size:28px}.pn-4>.pn-q:first-child b{font-size:38px}.pn-4>.pn-q:first-child::after{width:104px;height:102px;right:-26px;bottom:-22px;opacity:.28}.pn-4>.pn-q:last-child b{font-size:18px}.pn-c{padding:18px 16px}}
 
+/* MENU LATERAL */
+#menu,#mn-barra,#mn-fundo{display:none}
+#menu svg,#mn-barra svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+#menu [hidden]{display:none}
+.com-menu{--mn:236px;padding-left:var(--mn)}
+.hub-title{margin-bottom:1.8rem}
+.com-menu #menu{display:flex;flex-direction:column;position:fixed;left:0;top:0;bottom:0;width:var(--mn);z-index:50;background:#fff;border-right:1px solid #E1E9F5}
+.mn-m{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 8px 14px}.mn-l{width:124px;height:auto}.mn-s{display:none;width:40px;height:auto}
+#menu button,#mn-barra button{font-family:inherit;background:none;border:none;color:#535A77;cursor:pointer}
+#mn-largura,.mn-u button{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;flex-shrink:0}
+#menu button:hover{background:#F1F5FB;color:#21214F}
+#menu nav{flex:1;min-height:0;overflow-y:auto;padding:4px 12px 12px;scrollbar-width:thin;scrollbar-color:#D5DEEA transparent}
+#menu a{display:flex;align-items:center;gap:11px;min-height:35px;padding:0 11px;border-radius:10px;font-size:14px;font-weight:500;color:#535A77;text-decoration:none;white-space:nowrap}
+#menu a:hover{background:#F1F5FB;color:#21214F}#menu a.on{background:#D4EEFF;color:#21214F;font-weight:700}
+#menu .tp-c{margin-left:auto}
+#menu .mn-t{display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:10px;padding:6px 11px;border-radius:8px;font-size:12px;font-weight:700}.mn-t svg{width:15px!important;height:15px!important;transition:transform .15s}
+.mn-g.fechado .mn-t svg{transform:rotate(-90deg)}.mn-g.fechado .mn-i{display:none}
+.mn-u{display:flex;align-items:center;gap:10px;margin:0 12px;padding:10px 0;border-top:1px solid #E1E9F5}.mn-u i{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:#21214F;color:#fff;font-style:normal;font-size:12px;font-weight:700;flex-shrink:0}
+.mn-u div{flex:1;min-width:0}.mn-u b,.mn-u span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mn-u b{font-size:14px}.mn-u span{font-size:12px;color:#5D6480}
+:is(#menu,#mn-barra) :is(a,button):focus-visible{outline:2px solid #2C74DD;outline-offset:-2px}
+@media(min-width:961px){
+.estreito.com-menu{--mn:68px}
+.estreito .mn-m{flex-direction:column;gap:6px;padding:14px 0 4px}.estreito .mn-l,.estreito #menu a span,.estreito #menu .mn-t,.estreito .mn-u div{display:none}.estreito .mn-s{display:block}.estreito #mn-largura svg{transform:scaleX(-1)}
+.estreito .mn-g .mn-i{display:block;border-top:1px solid #E1E9F5;margin-top:7px;padding-top:7px}
+.estreito #menu a{justify-content:center;padding:0;position:relative}.estreito #menu .tp-c{position:absolute;top:1px;right:1px;margin:0}
+.estreito .mn-u{flex-direction:column;gap:4px}
+}
+@media(max-width:960px){
+.com-menu{padding-left:0}.com-menu #mn-barra{display:flex;align-items:center;gap:6px;position:sticky;top:0;z-index:40;height:54px;padding:0 10px;background:#fff;border-bottom:1px solid #E1E9F5}
+#mn-barra button{display:grid;place-items:center;width:44px;height:44px;border-radius:10px}#mn-barra svg{width:23px;height:23px}#mn-onde{font-size:16px}
+.com-menu #menu{width:min(300px,86vw);z-index:70;transform:translateX(-100%);visibility:hidden;transition:transform .2s,visibility .2s}
+#menu a{min-height:44px;font-size:15px}#mn-largura{display:none!important}
+.gaveta{overflow:hidden}.gaveta #menu{transform:none;visibility:visible;box-shadow:0 0 40px rgba(33,33,79,.3)}.gaveta #mn-fundo{display:block;position:fixed;inset:0;z-index:65;background:rgba(33,33,79,.5)}
+.com-menu #module-hub{min-height:calc(100vh - 54px)}
+}
+@media(prefers-reduced-motion:reduce){#menu,.mn-t svg{transition:none!important}}
+
 /* EMPTY */
 .empty{text-align:center;padding:2rem;color:#737A94;font-size:13px}
 .empty.slim{padding:.75rem;font-size:12px}
@@ -2500,20 +2519,54 @@ body{background:#F6F8FC}
   </div>
 </div>
 
-<!-- SELETOR DE MÓDULOS -->
-<div id="module-hub">
-  <div class="hub-top">
-    <div class="hub-logo"><img src="marca/logo-escuro.svg" alt="Vieira &amp; Silva"></div>
-    <div class="hright">
-      <div class="user-pill"><span id="hub-user"></span> <span class="badge-adm" id="hub-role">ADM</span></div>
-      <button class="btn-sm" onclick="doLogout()">Sair</button>
+<!-- MENU LATERAL (no celular, abre pelo botão da barra) -->
+<header id="mn-barra"><button id="mn-abrir" aria-label="Abrir o menu" aria-controls="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><b id="mn-onde">Início</b></header>
+<div id="mn-fundo"></div>
+<aside id="menu">
+  <div class="mn-m"><img class="mn-l" src="marca/logo-claro.svg" alt="Vieira &amp; Silva"><img class="mn-s" src="marca/simbolo-claro.svg" alt="Vieira &amp; Silva"><button id="mn-largura"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM9 4v16M15 9l-3 3 3 3"/></svg></button></div>
+  <nav aria-label="Menu principal">
+      <a href="#" title="Início"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg><span>Início</span></a>
+    <div class="mn-g" data-g="comercial" data-perfis="admin operador">
+      <button class="mn-t" aria-expanded="true">Comercial<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+      <div class="mn-i">
+        <a href="#comercial/dashboard" title="Painel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Painel</span></a>
+        <a href="#comercial/funil" title="Funil"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg><span>Funil</span></a>
+        <a href="#comercial/servicos" title="Aprovados"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><span>Aprovados</span></a>
+        <a href="#comercial/nf" title="Notas Fiscais"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg><span>Notas Fiscais</span><b class="tp-c" id="cont-nf" hidden></b></a>
+        <a href="#comercial/alertas" title="Alertas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg><span>Alertas</span><b class="tp-c" id="cont-alertas" hidden></b></a>
+      </div>
     </div>
-  </div>
+    <div class="mn-g" data-g="obras">
+      <button class="mn-t" aria-expanded="true">Obras<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+      <div class="mn-i">
+        <a href="#acompanhamento" title="Gestão de Obras"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6M9 10h.01M15 10h.01"/></svg><span>Gestão de Obras</span></a>
+      </div>
+    </div>
+    <div class="mn-g" data-g="rdo">
+      <button class="mn-t" aria-expanded="true">RDO<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+      <div class="mn-i">
+        <a href="#rdo" title="RDO por cliente"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h5"/></svg><span>RDO por cliente</span></a>
+        <a href="#rdo/equipamentos" title="Equipamentos" data-perfis="admin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16H2V7h12v9H9M14 10h4l4 3v3h-2M15 16h-1M9 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M20 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0"/></svg><span>Equipamentos</span></a>
+        <a href="#rdo/robo" title="Robô do WhatsApp" data-perfis="admin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4zM9 10.5h.01M15 10.5h.01"/></svg><span>Robô do WhatsApp</span></a>
+      </div>
+    </div>
+    <div class="mn-g" data-g="cadastros" data-perfis="admin operador">
+      <button class="mn-t" aria-expanded="true">Cadastros<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+      <div class="mn-i">
+        <a href="#comercial/clientes" title="Clientes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21c0-4 4-6 8-6s8 2 8 6"/></svg><span>Clientes</span></a>
+        <a href="#comercial/compradores" title="Compradores"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1 13H6zM9 8V6a3 3 0 0 1 6 0v2"/></svg><span>Compradores</span></a>
+        <a href="#comercial/usuarios" title="Usuários" data-perfis="admin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/></svg><span>Usuários</span></a>
+      </div>
+    </div>
+  </nav>
+  <div class="mn-u"><i id="user-inicial" aria-hidden="true"></i><div><b id="user-label"></b><span id="role-badge"></span></div><button onclick="doLogout()" title="Sair" aria-label="Sair"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></svg></button></div>
+</aside>
 
+<!-- INÍCIO: ESCOLHA DE MÓDULO -->
+<div id="module-hub">
   <div class="hub-main">
     
-    <div class="hub-title">Em qual módulo você quer entrar?</div>
-    <div class="hub-sub">Para voltar aqui depois, use o botão “Módulos”.</div>
+    <div class="hub-title">Por onde você quer começar?</div>
 
     <div class="hub-grid">
       <button class="hub-card" data-modulo="comercial" onclick="abrirModulo('comercial')">
@@ -2544,15 +2597,6 @@ body{background:#F6F8FC}
 
 <!-- ACOMPANHAMENTO DE OBRAS -->
 <div id="obras-app">
-  <header class="tp">
-    <div class="tp-m"><img src="marca/logo-escuro.svg" alt="Vieira &amp; Silva"><span>Obras</span></div>
-    <div class="tp-d">
-      <div class="user-pill"><span id="obras-user"></span> <span class="badge-adm" id="obras-role">ADM</span></div>
-      <button class="tp-b" onclick="voltarModulos()" title="Voltar à escolha de módulos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg><span>Módulos</span></button>
-      <button class="tp-b" onclick="doLogout()">Sair</button>
-    </div>
-  </header>
-
   <div id="obras-lista"></div>
 
   <div id="obra-detalhe" style="display:none">
@@ -2568,31 +2612,6 @@ body{background:#F6F8FC}
 
 <!-- MAIN APP -->
 <div id="main-app">
-  <header class="tp">
-    <div class="tp-m"><img src="marca/logo-escuro.svg" alt="Vieira &amp; Silva"><span>Comercial</span></div>
-    <nav class="tp-n" aria-label="Telas do Comercial">
-      <button class="tab active" onclick="showPanel('dashboard',this)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Dashboard</button>
-      <button class="tab" onclick="showPanel('funil',this)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>Funil</button>
-      <button class="tab" onclick="showPanel('servicos',this);renderServicos()"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>Aprovados</button>
-      <button class="tab" onclick="showPanel('nf',this);renderNotasFiscais()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Notas Fiscais<span class="tp-c" id="cont-nf" hidden></span></button>
-      <button class="tab" onclick="showPanel('alertas',this)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg>Alertas<span class="tp-c" id="cont-alertas" hidden></span></button>
-      <button class="tab" id="tab-cadastros" aria-haspopup="true" aria-expanded="false" onclick="abrirMenu('menu-cadastros',this)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span id="cad-nome">Cadastros</span> ▾</button>
-    </nav>
-    <div class="tp-d">
-      <button class="tp-b" onclick="voltarModulos()" title="Voltar à escolha de módulos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg><span>Módulos</span></button>
-      <button class="tp-u" aria-haspopup="true" aria-expanded="false" aria-label="Sua conta" onclick="abrirMenu('menu-conta',this)" id="user-inicial"></button>
-    </div>
-  </header>
-  <div class="tp-menu" id="menu-cadastros" hidden>
-    <button onclick="irCadastro('clientes','Clientes')">Clientes</button>
-    <button onclick="irCadastro('compradores','Compradores')">Compradores</button>
-    <button id="tab-usuarios" onclick="irCadastro('usuarios','Usuários')" style="display:none">Usuários</button>
-  </div>
-  <div class="tp-menu" id="menu-conta" hidden>
-    <div class="tp-q"><b id="user-label"></b><span id="role-badge"></span></div>
-    <button onclick="doLogout()">Sair</button>
-  </div>
-
   <!-- DASHBOARD -->
   <div id="panel-dashboard" class="panel active"><div id="painel-comercial"></div></div>
   <!-- FUNIL / KANBAN -->
