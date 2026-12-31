@@ -196,7 +196,7 @@ export const capacidades = papel => ({
 // ---------------------------------------------------------------------
 let C = null;                 // contexto vindo do index.html
 const S = {
-  obras: [], guardadas: [], clientes: null, obrasJson: [], usuarios: [], unsubObras: null, unsubUsuarios: null,
+  obras: [], guardadas: [], clientes: null, cadastro: [], unsubCad: null, obrasJson: [], usuarios: [], unsubObras: null, unsubUsuarios: null,
   obraId: null, unsubItens: null, unsubRdos: null, itens: [], itensProntos: false, rdos: [], modelo: null,
   aba: null, rota: [], sub: [], modoHub: null,
   ui: { busca: "", situacao: "", resp: "", etapa: "", prazo: "", soEtapas: false, ocultarConcluidas: false, abertos: new Set(), limite: 600, inicializado: null },
@@ -229,9 +229,9 @@ function parar() {
   _assinado = null;
   // ao sair, descarrega o mapa (o iframe guarda a sessão de quem estava logado)
   const corpo = $("obra-corpo"); if (corpo) { corpo.innerHTML = ""; corpo.dataset.mapa = ""; }
-  [S.unsubObras, S.unsubUsuarios, S.unsubItens, S.unsubRdos, S.unsubEquip].forEach(u => u && u());
+  [S.unsubObras, S.unsubUsuarios, S.unsubItens, S.unsubRdos, S.unsubEquip, S.unsubCad].forEach(u => u && u());
   soltarHub();
-  Object.assign(S, { equip: [], unsubEquip: null, obras: [], usuarios: [], unsubObras: null, unsubUsuarios: null, obraId: null, unsubItens: null, unsubRdos: null, itens: [], rdos: [], modelo: null });
+  Object.assign(S, { equip: [], unsubEquip: null, cadastro: [], unsubCad: null, obras: [], usuarios: [], unsubObras: null, unsubUsuarios: null, obraId: null, unsubItens: null, unsubRdos: null, itens: [], rdos: [], modelo: null });
 }
 
 let _assinado = null;
@@ -272,6 +272,11 @@ async function assinarGeral() {
       if (primeira) { primeira = false; res(); } else rerender();
     });
   });
+  // Cadastro de Clientes do Comercial: quem ainda não tem obra também aparece aqui e no RDO
+  if (C.perfil() === "admin") S.unsubCad = onSnapshot(collection(C.db, "clientes"), snap => {
+    S.cadastro = snap.docs.map(d => ({ nome: d.data().nome, unidade: d.data().unidade }));
+    if (!S.obraId) rerender();
+  }, e => console.warn("clientes", e));
 }
 const mapSituacaoLegado = s => ({ "em andamento": "em_andamento", "concluída": "concluida", "paralisada": "paralisada" }[String(s || "").toLowerCase()] || "em_andamento");
 
@@ -393,6 +398,20 @@ export function clientesAtivos(obras) {
   }
   return { clientes: [...m.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")), sem };
 }
+/** Clientes do Comercial sem obra aberta, um por nome, com as unidades juntas. Puro — testado separadamente. */
+export function clientesSemObra(cadastro, obras) {
+  const ativos = new Set(clientesAtivos(obras).clientes.map(c => slugCliente(c.nome))), m = new Map();
+  for (const c of cadastro) {
+    const nome = String(c.nome || "").trim(), k = slugCliente(nome), un = String(c.unidade || "").trim();
+    if (!nome || ativos.has(k)) continue;
+    if (!m.has(k)) m.set(k, { chave: k, nome, unidades: [] });
+    if (un && !m.get(k).unidades.includes(un)) m.get(k).unidades.push(un);
+  }
+  return [...m.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+}
+const botaoObraDo = (nome, classe = "btn-sm") => `<button type="button" class="${classe}" data-cli="${esc(nome)}" aria-label="Cadastrar obra de ${esc(nome)}" onclick="GO.novaObra(this.dataset.cli)">+ Obra</button>`;
+/** Bloco dos clientes sem obra aberta (Gestão de Obras e RDO). */
+const blocoSemObra = l => l.length ? `<section class="ob-sec" id="ob-semobra"><h3>Clientes sem obra aberta <span>${l.length}</span></h3><div class="ob-so">${l.map(c => `<div><p><b>${esc(c.nome)}</b>${c.unidades.length ? `<small>${esc(c.unidades.join(", "))}</small>` : ""}</p>${botaoObraDo(c.nome)}</div>`).join("")}</div></section>` : "";
 function renderListaObras() {
   const el = $("obras-lista");
   const admin = C.perfil() === "admin";
@@ -404,7 +423,7 @@ function renderListaObras() {
   const bloco = (id, t, l, vazio = "") => l.length || vazio ? `<section class="ob-sec" id="${id}"><h3>${t} <span>${l.length}</span></h3>${l.length ? grade(l) : `<p class="ob-nada">${vazio}</p>`}</section>` : "";
   const recolhido = (t, l) => l.length ? `<details class="go-mais ob-sec"><summary>${t} <span>${l.length}</span></summary>${grade(l)}</details>` : "";
   const vazio = `<div class="obra-vazio"><div class="obra-vazio-ic">🏗️</div><h3>Nenhuma obra ${admin ? "cadastrada" : "liberada para você"}</h3><p>${admin ? "Cadastre a primeira em Gestão de Obras." : "Peça a um administrador para incluir seu usuário na equipe da obra."}</p></div>`;
-  const { clientes, sem } = clientesAtivos(obras);
+  const { clientes, sem } = clientesAtivos(obras), semObra = admin ? clientesSemObra(S.cadastro, obras) : [];
   const quadro = (n, t, id) => `<button class="ob-q" onclick="document.getElementById('${id}').scrollIntoView({behavior:'smooth',block:'start'})"><b>${n}</b><span>${t}</span></button>`;
   el.innerHTML = `
     <div class="obras-intro go-intro"><div><h2>Gestão de Obras</h2></div>
@@ -418,9 +437,10 @@ function renderListaObras() {
       ${bloco("ob-ini-l", "A iniciar", iniciar, "Nenhuma obra esperando para começar.")}
       ${bloco("ob-par", "Paralisadas", paradas)}
       ${admin ? `<section class="ob-sec" id="ob-cli"><h3>Clientes ativos <span>${clientes.length}</span></h3>
-        ${clientes.length ? `<div class="obras-grid">${clientes.map(c => `<div class="ob-cl"><div class="ob-cl-n"><i aria-hidden="true">${esc(c.nome.charAt(0).toUpperCase())}</i><b>${esc(c.nome)}</b></div>${c.obras.map(o => `<a href="#acompanhamento/${encodeURIComponent(o.id)}"><span>${esc(o.nome)}</span><span class="go-sit s-${o.situacao}">${esc(SITUACOES_OBRA[o.situacao] || "")}</span></a>`).join("")}</div>`).join("")}</div>` : sem.length ? "" : `<p class="ob-nada">Nenhum cliente com obra aberta.</p>`}
+        ${clientes.length ? `<div class="obras-grid">${clientes.map(c => `<div class="ob-cl"><div class="ob-cl-n"><i aria-hidden="true">${esc(c.nome.charAt(0).toUpperCase())}</i><b>${esc(c.nome)}</b>${botaoObraDo(c.nome)}</div>${c.obras.map(o => `<a href="#acompanhamento/${encodeURIComponent(o.id)}"><span>${esc(o.nome)}</span><span class="go-sit s-${o.situacao}">${esc(SITUACOES_OBRA[o.situacao] || "")}</span></a>`).join("")}</div>`).join("")}</div>` : sem.length ? "" : `<p class="ob-nada">Nenhum cliente com obra aberta.</p>`}
         ${sem.length ? `<p class="ob-nada">Falta informar o cliente de ${sem.map(o => o.legado ? esc(o.nome) : `<a href="#acompanhamento/${encodeURIComponent(o.id)}/cadastro">${esc(o.nome)}</a>`).join(", ")}.</p>` : ""}</section>` : ""}
-      ${recolhido("Concluídas", prontas)}` : vazio}
+      ${blocoSemObra(semObra)}
+      ${recolhido("Concluídas", prontas)}` : vazio + blocoSemObra(semObra)}
     ${admin && S.guardadas.length ? `<details class="go-mais go-guard"><summary>Fora da lista <span>${S.guardadas.length}</span></summary>${S.guardadas.map(o => `<div class="go-membro"><div><b>${esc(o.nome)}</b><span>${o.origemOrcamento && o.origemOrcamento.proposta ? `Orçamento ${esc(o.origemOrcamento.proposta)} · ` : ""}o cadastro está guardado</span></div><button class="btn-export" onclick="GO.trazerObra('${esc(o.id)}')">Trazer de volta</button></div>`).join("")}</details>` : ""}`;
 }
 function cardObra(o) {
@@ -712,8 +732,9 @@ function previaCronograma(pk, inicio) {
     <div class="cr-l cr-x"><span></span><p><b>${inicio ? curta(inicio) : "Semana 1"}</b><b>${inicio ? curta(fimDaSemana(inicio, semanas)) : `Semana ${semanas}`}</b></p></div></div>`;
 }
 
-/** pre (opcional, vem do Comercial): { pacote, nomeArquivo, numero, nome, cliente, propostaId, aoCriar(id, nome) }. */
+/** pre (opcional): o nome do cliente ou, vindo do Comercial, { pacote, nomeArquivo, numero, nome, cliente, propostaId, aoCriar(id, nome) }. */
 async function novaObra(pre) {
+  const doCliente = typeof pre === "string" ? pre : "";
   if (!pre || typeof pre !== "object" || !pre.propostaId) pre = null;
   if (pre) for (let i = 0; i < 30 && !S.usuarios.length; i++) await new Promise(r => setTimeout(r, 100));
   // o formulário tem os mesmos campos da aba Cadastro: só um deles pode existir na página
@@ -743,6 +764,7 @@ async function novaObra(pre) {
   });
   const desenharPrevia = () => { const c = $("pk-cron"); if (c && pacote) c.innerHTML = previaCronograma(pacote, $("ob-ini").value || null); };
   sugerirClientes();
+  if (doCliente) $("ob-cliente").value = doCliente;
   $("ob-ini").addEventListener("change", () => { sugerirFim(); desenharPrevia(); });
   $("ob-fim").addEventListener("input", () => { $("ob-fim").dataset.auto = "0"; });
   const carregarPacote = async (nomeArq, ler) => {
@@ -756,7 +778,7 @@ async function novaObra(pre) {
       if (ruins.length) { box.innerHTML = `<div class="go-erro">${ruins.length} linha(s) do pacote com erro — peça ao Claude para gerar de novo:<br>${esc(ruins.slice(0, 5).map(L => `${L.cod || "linha " + L.n}: ${L.erros.join(" ")}`).join(" · "))}</div>`; $("pk-escolher").hidden = false; return; }
       pacote = r.pk;
       const o = pacote.obra, set = (id, v) => { if (v != null && String(v).trim() !== "") $(id).value = String(v).trim(); };
-      set("ob-nome", o.nome); $("ob-nome").dispatchEvent(new Event("input")); set("ob-desc", o.descricao); set("ob-end", o.endereco); set("ob-cliente", (pre && pre.cliente) || (pacote.origem || {}).cliente); set("ob-escopo", o.escopo); set("ob-fora", o.foraEscopo);
+      set("ob-nome", o.nome); $("ob-nome").dispatchEvent(new Event("input")); set("ob-desc", o.descricao); set("ob-end", o.endereco); set("ob-cliente", (pre && pre.cliente) || doCliente || (pacote.origem || {}).cliente); set("ob-escopo", o.escopo); set("ob-fora", o.foraEscopo);
       if (Array.isArray(o.blocos) && o.blocos.length) $("ob-blocos").value = o.blocos.join(", ");
       sugerirFim();
       const n = t => prev.linhas.filter(L => L.tipo === t).length, valor = prev.linhas.reduce((m, L) => m + (L.tipo === "tarefa" ? (L.pesoN || 0) : 0), 0);
@@ -2265,6 +2287,8 @@ function renderRdoHub() {
     if (g) return renderRdoCliente(el, g);
     el.innerHTML = `<div class="obra-vazio"><h3>Cliente não encontrado ou sem acesso</h3><p><a href="#rdo">Voltar para os clientes</a></p></div>`; return;
   }
+  // quem só tem obra concluída já aparece no bloco das concluídas
+  const semObra = C.perfil() === "admin" ? clientesSemObra(S.cadastro, S.obras).filter(c => !grupos.some(x => x.chave === c.chave)) : [];
   const hoje = hojeISO(), dias = [6, 5, 4, 3, 2, 1, 0].map(n => somaDias(hoje, -n));
   const abertos = grupos.filter(x => x.obras.some(o => o.situacao !== "concluida")), prontos = grupos.filter(x => !abertos.includes(x));
   assinarHub(abertos.flatMap(x => x.obras.filter(o => o.situacao !== "concluida")), dias[0]);
@@ -2285,8 +2309,9 @@ function renderRdoHub() {
     ${grupos.length ? `<div class="ob-qs"><div class="ob-q"><b>${feitos}<small> de ${andamento.length}</small></b><span>RDOs de hoje</span></div><div class="ob-q"><b>${pend.length}</b><span>aguardando aprovação</span></div><div class="ob-q"><b>${abertos.filter(x => x.chave !== "sem-cliente").length}</b><span>clientes com obra aberta</span></div></div>
     ${pend.length ? `<section class="go-sec"><h3>Aguardando aprovação</h3><div class="rc-p">${pend.slice(0, 6).map(r => `<a href="${linkRdo(r)}"><b>${fmtData(r.data)}</b><span>${esc(nomeObra(r.obraId))}</span><span class="go-muted">${contar(pessoasRdo(r), "pessoa", "pessoas")} · ${contar((r.fotos || []).length, "foto", "fotos")}</span></a>`).join("")}</div>${pend.length > 6 ? `<p class="go-muted">E mais ${pend.length - 6}, dentro de cada cliente.</p>` : ""}</section>` : ""}
     <div class="obras-grid rc-g">${abertos.map(card).join("")}</div>
+    ${blocoSemObra(semObra)}
     ${prontos.length ? `<details class="go-mais ob-sec"><summary>Clientes com obras concluídas <span>${prontos.length}</span></summary><div class="obras-grid rc-g">${prontos.map(card).join("")}</div></details>` : ""}`
-    : `<div class="obra-vazio"><h3>Nenhuma obra ${C.perfil() === "admin" ? "cadastrada" : "liberada para você"}</h3><p>${C.perfil() === "admin" ? "Cadastre a primeira em Gestão de Obras." : "Peça a um administrador para incluir seu usuário na equipe da obra."}</p></div>`}`;
+    : `<div class="obra-vazio"><h3>Nenhuma obra ${C.perfil() === "admin" ? "cadastrada" : "liberada para você"}</h3><p>${C.perfil() === "admin" ? "Cadastre a primeira em Gestão de Obras." : "Peça a um administrador para incluir seu usuário na equipe da obra."}</p></div>${blocoSemObra(semObra)}`}`;
 }
 function renderRdoCliente(el, g) {
   assinarHub(g.obras);
@@ -3574,6 +3599,8 @@ function injetarCss() {
 .ob-q b{display:block;font:800 36px/1.1 Sora,Archivo,sans-serif;letter-spacing:-.03em}.ob-q span{font-size:14px;color:#535A77}.ob-q:first-child{background:#21214F}.ob-q:first-child :is(b,span){color:#fff}.ob-q:nth-child(2){background:#D4EEFF}.ob-q:nth-child(2) span{color:#434A68}.ob-q:focus-visible{outline:3px solid var(--vs-blue);outline-offset:2px}
 .ob-sec{margin-bottom:28px;scroll-margin-top:90px}.ob-sec h3{font:700 18px Sora,Archivo,sans-serif;letter-spacing:-.02em;color:#21214F;margin:0 0 12px}.ob-sec h3 span{display:inline-block;margin-left:6px;font:700 12px/1 Archivo,sans-serif;letter-spacing:0;background:#E6EDF8;border-radius:99px;padding:5px 10px;vertical-align:middle}.ob-nada{font-size:13.5px;color:#535A77;margin:8px 0 0}.ob-nada a{color:var(--vs-blue-light);font-weight:600}
 .ob-cl{background:#fff;border-radius:16px;padding:18px 20px;box-shadow:0 1px 2px rgba(33,33,79,.05),0 8px 24px -12px rgba(33,33,79,.16)}.ob-cl-n{display:flex;align-items:center;gap:12px;font-size:15px;margin-bottom:8px}.ob-cl-n i{flex:none;width:38px;height:38px;border-radius:12px;background:#D4EEFF;display:grid;place-items:center;font:700 16px Sora,Archivo,sans-serif}
+.ob-cl-n .btn-sm{margin-left:auto;flex:none}
+.ob-so{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:8px 16px}.ob-so>div{display:flex;justify-content:space-between;align-items:center;gap:12px;background:#fff;border-radius:12px;padding:10px 14px}.ob-so p{margin:0;min-width:0;font-size:14px;color:#21214F;overflow-wrap:anywhere}.ob-so small{display:block;margin-top:2px;font-size:12.5px;color:#535A77}.ob-so .btn-sm{flex:none}
 .ob-cl a{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #EDF1F7;font-size:13px;color:#21214F;text-decoration:none}.ob-cl a:hover span:first-child{text-decoration:underline}.ob-cl a .go-sit{flex:none}
 .cg-q{grid-template-columns:1.25fr 1fr 1fr 1.25fr;margin-bottom:16px}.cg-q .ob-q{background:#fff}.cg-q>.ob-q:first-child{background:#21214F}.cg-q>.ob-q:first-child :is(b,span){color:#fff}.cg-q div.ob-q{cursor:default}.cg-q .ob-q.r b{color:#C0392B}.cg-q .ob-q.on{box-shadow:0 0 0 2px var(--vs-blue)}
 .cg-t{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}.cg-t h3{margin:0}.cg-t .fn-link{padding:0}.cg-v{display:inline-flex;background:#E6EDF8;border-radius:12px;padding:3px}.cg-v button{border:none;background:none;font:600 13px Archivo,sans-serif;color:#434A68;padding:7px 14px;border-radius:9px;cursor:pointer}.cg-v button.on{background:#fff;color:#21214F;box-shadow:0 1px 3px rgba(33,33,79,.15)}
